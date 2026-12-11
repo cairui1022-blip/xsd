@@ -1,0 +1,6 @@
+{
+  "name": "小声岛 xsd.anti.beer 体验报告与优化方案",
+  "description": "基于 xsd.anti.beer 实测体验的产品、交互、无障碍与前端性能深度诊断及可交互优化建议方案。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+ <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+ <meta name="theme-color" content="#254c48"><meta name="description" content="小声岛：你来读故事，让声音点亮想象。中英双语亲子共读、历史与科学故事、离线音效和家长录音。">
+ <meta property="og:title" content="小声岛 · 让故事有声音"><meta property="og:description" content="你来读故事，让声音点亮想象。中英双语亲子共读、离线语音跟读音效与家长录音小屋。"><meta property="og:type" content="website"><meta property="og:image" content="./banners/fox.webp"><meta name="twitter:card" content="summary_large_image">
+ <meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="apple-mobile-web-app-title" content="小声岛"><meta name="mobile-web-app-capable" content="yes"><meta name="format-detection" content="telephone=no">
+ <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png">
+ <link rel="manifest" href="./manifest.webmanifest"><link rel="icon" href="./icons/brand-mark.png" type="image/png"><link rel="stylesheet" href="./style.css"><link rel="stylesheet" href="./cloud.css">
+ <title>小声岛 · 让故事有声音</title>
+</head>
+<body>
+ <a class="skip" href="#main">跳至主要内容</a>
+ <aside class="sidebar">
+  <a href="#explore" class="brand" aria-label="小声岛首页"><img class="brand-mark" src="./icons/brand-mark.png" alt="" width="40" height="40"><span>小声岛<small>STORY ISLAND</small></span></a>
+  <div class="sidebar-label">一起，走进故事里</div>
+  <nav aria-label="主导航">
+   <button class="nav-item active" data-page="explore"><span data-icon="compass"></span><span>发现故事</span></button>
+   <button class="nav-item" data-page="library"><span data-icon="books"></span><span>我的书架</span></button>
+   <button class="nav-item" data-page="create"><span data-icon="sparkle"></span><span>创作小屋</span></button>
+   <button class="nav-item" data-page="settings"><span data-icon="settings"></span><span>共读设置</span></button>
+  </nav>
+  <div class="sidebar-bottom"><div class="little-stars">✦ <span>☾</span> ✧</div><p>最动听的故事，<br>藏在你的声音里。</p><small>每天一点，陪伴久一点</small></div>
+  <div class="profile"><img class="profile-mark" src="./icons/brand-mark.png" alt="" width="28" height="28"><span>我们的故事小屋<small>亲子共读</small></span><span class="profile-dot"></span></div>
+ </aside>
+ <div class="app-body">
+  <header class="topbar"><a href="#explore" class="mobile-brand" aria-label="小声岛首页"><img src="./icons/brand-mark.png" alt="" width="34" height="34"><span>小声岛</span></a><span class="topbar-greeting">属于你们的共读时光 <span>✧</span></span><label class="search"><span data-icon="search"></span><input id="search" type="search" placeholder="找一个想听的故事" aria-label="搜索故事"><button type="button" id="search-clear" class="search-clear" aria-label="清空搜索" hidden>×</button><kbd aria-hidden="true">⌕</kbd></label><button class="icon-button" id="topbar-dark" aria-label="切换夜间共读模式" aria-pressed="false"><span data-icon="moon"></span></button><button class="icon-button" id="help-button" aria-label="如何开始共读"><span data-icon="help"></span></button><button class="account-button secondary" id="account-button" data-account-open>注册 / 登录</button></header>
+  <div id="network-status" class="network-status" role="status" hidden>当前处于离线状态，已下载的故事仍可阅读。</div>
+  <main id="main" tabindex="-1"></main>
+  <footer class="app-footer"><span class="footer-brand"><img src="./icons/brand-mark.png" alt="" width="20" height="20">小声岛</span><a id="admin-link" href="./admin" hidden>故事管理</a><span>用你的声音，陪伴每一次长大。</span><button id="about-button">关于这个版本</button></footer>
+ </div>
+ <dialog id="account-dialog" class="info-dialog account-dialog" aria-labelledby="account-title">
+  <button type="button" class="icon-button close-dialog" data-close="account-dialog" aria-label="关闭">×</button>
+  <h2 id="account-title">小声岛账号</h2>
+  <div id="account-content"></div>
+  <p id="account-status" class="cloud-notice" role="status"></p>
+ </dialog>
+ <dialog id="detail-dialog" class="detail-dialog" aria-labelledby="detail-title"></dialog>
+ <dialog id="info-dialog" class="info-dialog"></dialog>
+ <dialog id="follow-dialog" class="info-dialog follow-dialog" aria-labelledby="follow-title" aria-describedby="follow-description">
+  <button type="button" class="icon-button close-dialog" data-close="follow-dialog" aria-label="关闭跟读设置">×</button>
+  <h2 id="follow-title">这次跟读要录音吗？</h2>
+  <p id="follow-description"></p>
+  <label class="follow-remember"><input type="checkbox" id="follow-remember"> 下次默认按此方式开始（可在共读设置修改）</label>
+  <div class="follow-actions">
+   <button type="button" class="secondary" data-begin-follow="read" autofocus>仅跟读</button>
+   <button type="button" class="primary" data-begin-follow="record">跟读并录音</button>
+  </div>
+ </dialog>
+ <section id="reader" class="reader" hidden aria-label="故事阅读器"></section>
+ <div id="toast" class="toast" role="status" aria-live="polite"></div>
+ <script type="module" src="./app.js"></script>
+</body>
+</html>
