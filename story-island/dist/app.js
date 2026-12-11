@@ -1,4 +1,4 @@
-import {StoryNarrator,audioKey,audioTextKey,packEntry,packClips,serviceURL,isVivianNarration,storyWAV} from './tts.js';
+import {StoryNarrator,audioKey,audioTextKey,packEntry,packClips,serviceURL,isVivianNarration,storyAudioTrack,storyWAV} from './tts.js';
 import {localizeStory,hasEnglish,categoryEnglish} from './locale.js';
 import {stories,categories,cueNames} from './data.js';
 import {philosophyStories} from './philosophy-stories.js';
@@ -7,19 +7,20 @@ import {FollowEngine} from './engine.js';
 import {Soundscape} from './audio.js';
 import {StoryMusic,musicForStory} from './music.js';
 import {OfflineSpeech,MODEL_REVISION,deadline} from './speech.js';
-import {loadPrefs,savePrefs,recordingStore,protectStorage,storageInfo} from './storage.js';
+import {PREFS_KEY,loadPrefs,savePrefs,recordingStore,protectStorage,storageInfo} from './storage.js';
 import {isAppleMobile,recordingMime} from './mobile.js';
 import {CreativeWorkspace} from './creative.js';
 import {FamilyCloud} from './family-cloud.js';
 import {requestJSON} from './cloud-ui.js';
-import {ContinuousPlayer,continuousTextHash} from './continuous-player.js';
+import {normalizeAccountPhone,normalizeAccountEmail} from './account-identity.js';
+import {ContinuousPlayer,activateNarrationAudio,continuousTextHash} from './continuous-player.js';
 
 const icons={compass:'<circle cx="12" cy="12" r="9"/><path d="m16 8-2 6-6 2 2-6Z"/>',books:'<path d="M4 4h4v16H4zM10 4h4v16h-4zM16 5l4-1 4 15-4 1z"/>',mic:'<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M6 11v2a6 6 0 0 0 12 0v-2M12 19v3M8 22h8"/>',settings:'<path d="m9 3-1 3-3 1-2 3 2 2-1 3 3 2 2-1 3 2 3-1 1-3 3-1 1-3-2-2 1-3-3-2-3 1Z"/><circle cx="11" cy="11" r="3"/>',search:'<circle cx="10" cy="10" r="6.5"/><path d="m15 15 5 5"/>',help:'<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 0 1 5 0c0 2-2.5 2-2.5 4M12 17h.01"/>',heart:'<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8Z"/>',clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',play:'<path d="m9 5 11 7-11 7Z"/>',pause:'<path d="M8 5v14M16 5v14"/>',arrow:'<path d="M5 12h14m-5-5 5 5-5 5"/>',back:'<path d="M19 12H5m5-5-5 5 5 5"/>',chevron:'<path d="m9 5 7 7-7 7"/>',download:'<path d="M12 3v12m-4-4 4 4 4-4M4 15v5h16v-5"/>',check:'<path d="m5 12 4 4L19 6"/>',shield:'<path d="m12 3 8 3v6q-1 7-8 10-7-3-8-10V6Z"/><path d="m8 12 3 3 5-6"/>',headphones:'<path d="M4 14v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="12" width="4" height="8" rx="2"/><rect x="17" y="12" width="4" height="8" rx="2"/>',sparkle:'<path d="m12 2 3 7 7 3-7 3-3 7-3-7-7-3 7-3Z"/>',moon:'<path d="M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z"/>',close:'<path d="m6 6 12 12M6 18 18 6"/>',print:'<path d="M7 8V3h10v5M7 17H4V9h16v8h-3M7 14h10v8H7Z"/><path d="M17 11h.01"/>',sound:'<path d="m11 4-6 5H2v6h3l6 5ZM15 8a6 6 0 0 1 0 8M18 5a10 10 0 0 1 0 14"/>',sun:'<circle cx="12" cy="12" r="4"/><path d="M12 1v2M12 21v2M1 12h2M21 12h2M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2"/>',trash:'<path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/>',share:'<path d="M12 16V2m-5 5 5-5 5 5M5 11H3v11h18V11h-2"/>',leaf:'<path d="M4 19Q-1 3 21 3q0 20-14 15M4 22 17 8"/>',stop:'<rect x="6" y="6" width="12" height="12" rx="2"/>'};
 const icon=name=>`<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${icons[name]||icons.sparkle}</svg>`;
 const $=s=>document.querySelector(s);
 const escape=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const AI_PAGE='create/ai';
-const APP_CACHE='story-island-app-v64';
+const APP_CACHE='story-island-app-v68';
 let readerControlsObserver,manualReadingTimer,lastReaderScrollTop=0,readerClosing=false;
 let recordingTimerInterval=null,recordingStartedAt=0,searchDebounceTimer=null,searchComposing=false,lastRenderedPage='';
 const prefersReducedMotion=()=>Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
@@ -28,7 +29,7 @@ let prefs=loadPrefs(),page='explore',category='全部故事',age='all',query='',
 let readSource=null,readingMode='zh',languageSwitchBusy=false,readerNarrationProvider=null;
 let preferredReadingMode='zh',narrationNotice='';
 let narrationRetry=null;
-let continuousPlayer=null,currentParagraphAudio=null;
+let narrationAudio,continuousPlayer=null,currentParagraphAudio=null;
 let continuousTracks=null,continuousReady,readerTextHashes;
 function loadContinuousTracks({refresh=false}={}){
  if(!navigator.onLine)return;
@@ -44,7 +45,7 @@ function loadContinuousTracks({refresh=false}={}){
  return continuousReady;
 }
 let readerPackPlan=null;
-let detailOrigin=null,detailAudioRequest=0,detailExitRequested=false;
+let detailOrigin=null,detailAudioRequest=0,detailExitRequested=false,activityExitRequested=false;
 let readerOrigin=null,readerOpenRequest=0,readerCloseTask=null,readerExitRequest=null;
 let readStory=null,engine=null,readSession=0,narrating=false,narrationToken=0;
 let stream=null,micPromise=null,follow=null;
@@ -114,11 +115,11 @@ async function refreshAccountSession(){
 }
 let accountBusy=false;
 const accountMethodLabels={phone:'手机号',email:'邮箱',username:'用户名'};
-function availableAccountMethods(session){
+function availableAccountMethods(session,mode){
  const methods=[];
  if(session?.phoneAuthAvailable===true||session?.internationalPhoneAuthAvailable===true)methods.push('phone');
  if(session?.emailAuthAvailable===true)methods.push('email');
- return [...methods,'username'];
+ return mode==='register'?methods:[...methods,'username'];
 }
 function updateAccountButton(){
  const session=family.session;
@@ -127,19 +128,15 @@ function updateAccountButton(){
  const hint=localStorage.getItem('story-island-account-hint');
  $('#account-button').textContent=session?.localGuest?'本机访客':session?.account?.username||(session?.authenticated?'我的账号':!session&&hint&&!family.sessionError?'恢复 '+hint+'…':'注册 / 登录');
  $('#admin-link').hidden=!session?.admin;
- const methodPicker=$('#account-methods'),form=$('#account-form');
- if(methodPicker&&form){
-  const methods=availableAccountMethods(session),wasHidden=methodPicker.hidden;
-  methodPicker.hidden=methods.length<2;
-  for(const button of methodPicker.querySelectorAll('[data-account-method]'))button.hidden=!methods.includes(button.dataset.accountMethod);
-  if($('#account-dialog').open&&!accountBusy){
-   const methodUnavailable=!methods.includes(form.dataset.method);
-   const canSelectDefault=wasHidden&&methods.length>1&&!Array.from(form.querySelectorAll('input')).some(input=>input.value);
-   if(methodUnavailable||canSelectDefault){
-    const hadFocus=form.contains(document.activeElement);
-    openAccount(form.dataset.mode);
-    if(hadFocus)$('#account-form input')?.focus({preventScroll:true});
-   }
+ const dialog=$('#account-dialog'),form=$('#account-form'),mode=dialog.dataset.mode;
+ if(dialog.open&&!accountBusy&&['register','login'].includes(mode)){
+  const methods=availableAccountMethods(session,mode);
+  if(dialog.dataset.methods!==methods.join(',')||dialog.dataset.international!==String(session?.internationalPhoneAuthAvailable===true)){
+   const previous=form?.dataset.method;
+   const keepMethod=previous&&(previous!=='username'||Array.from(form.querySelectorAll('input')).some(input=>input.value));
+   const hadFocus=form?.contains(document.activeElement);
+   openAccount(mode,keepMethod?previous:undefined);
+   if(hadFocus)$('#account-form input')?.focus({preventScroll:true});
   }
  }
 }
@@ -149,38 +146,51 @@ function openAccount(mode,method){
  if(session?.localGuest){showInfo('本机访客模式','<p>可在当前浏览器共读、收藏、离线保存和录音。正式账号和云端书架需要连接原有账号服务。</p>');return;}
  const state=mode||(session?.authenticated?'manage':'login');
  const register=state==='register';
- const methods=availableAccountMethods(session);
+ const methods=availableAccountMethods(session,state);
  const accountMethod=methods.includes(method)?method:methods[0];
  const international=session?.internationalPhoneAuthAvailable===true;
  const identifierValue=$('#account-form')?.elements.namedItem(accountMethod)?.value||'';
+ dialog.dataset.mode=state;
+ dialog.dataset.methods=methods.join(',');
+ dialog.dataset.international=String(international);
  $('#account-title').textContent=state==='manage'?'我的账号':register?'注册小声岛':'登录小声岛';
+ $('#account-description').textContent=state==='manage'?'管理当前设备的登录状态。':register?'用邮箱或手机号创建账号，保存家人的共读故事。':'登录后，在不同设备继续你们的共读。';
  $('#account-status').textContent='';
+ $('#account-status').classList.remove('is-error');
  if(state==='manage'){
   $('#account-content').innerHTML=session?.account?
-   `<p>已登录为 <strong>${escape(session.account.username)}</strong></p><button class="secondary" data-account-action="logout">退出小声岛账号</button>`:
+   `<p class="account-identity">已登录为 <strong>${escape(session.account.username)}</strong></p><button class="secondary" data-account-action="logout">退出小声岛账号</button>`:
    `<p>请使用小声岛账号登录。</p><button class="secondary" data-account-open="login">登录小声岛账号</button>`;
+ }else if(!accountMethod){
+  $('#account-content').innerHTML=`<p class="account-identity">${session?'邮箱和手机号注册暂不可用。':'暂未连接账号服务，请联网后重试。'}</p><button type="button" class="text-button" data-account-open="login">已有账号？登录</button>`;
  }else{
   const value=`value="${escape(identifierValue)}" required`;
   let identifier;
   if(accountMethod==='phone'){
    const hint=international?'中国大陆手机号可直接输入。其他地区请加区号，例如 +1 415 555 0123。':'中国大陆 11 位手机号，可带 +86。';
    const pattern=international?'':'pattern="(?:\\+86 *)?1[3-9][0-9]{9}"';
-   identifier=`<label>手机号<input name="phone" type="tel" inputmode="tel" autocomplete="${register?(international?'tel':'tel-national'):'username'}" ${pattern} maxlength="${international?40:20}" aria-describedby="account-phone-hint" ${value}></label><small id="account-phone-hint">${hint}</small>`;
+   identifier=`<div class="account-field"><label for="account-identifier">手机号</label><input id="account-identifier" name="phone" type="tel" inputmode="tel" autocomplete="${register?(international?'tel':'tel-national'):'username'}" ${pattern} maxlength="${international?40:20}" placeholder="${international?'+86 13800138000':'13800138000'}" aria-describedby="account-phone-hint" ${value}><small id="account-phone-hint">${hint}</small></div>`;
   }else if(accountMethod==='email'){
-   identifier=`<label>邮箱<input name="email" type="email" inputmode="email" autocomplete="${register?'email':'username'}" autocapitalize="none" spellcheck="false" maxlength="254" ${value}></label>`;
+   identifier=`<div class="account-field"><label for="account-identifier">邮箱</label><input id="account-identifier" name="email" type="email" inputmode="email" autocomplete="${register?'email':'username'}" autocapitalize="none" spellcheck="false" maxlength="254" placeholder="name@example.com" ${value}></div>`;
   }else{
-   identifier=`<label>用户名<input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" minlength="4" maxlength="32" pattern="[A-Za-z][A-Za-z0-9_\\x2D]{3,31}" ${value}></label>`;
+   identifier=`<div class="account-field"><label for="account-identifier">用户名</label><input id="account-identifier" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" minlength="4" maxlength="32" pattern="[A-Za-z][A-Za-z0-9_\\x2D]{3,31}" placeholder="输入已有用户名" ${value}></div>`;
   }
-  const methodButtons=Object.entries(accountMethodLabels).map(([id,label])=>
-   `<button type="button" class="secondary" data-account-open="${state}" data-account-method="${id}" aria-pressed="${accountMethod===id}" ${methods.includes(id)?'':'hidden'}>${label}</button>`).join('');
-  $('#account-content').innerHTML=`<div id="account-methods" class="account-methods" role="group" aria-label="账号方式" ${methods.length>1?'':'hidden'}>${methodButtons}</div><form id="account-form" data-mode="${state}" data-method="${accountMethod}">
+  const methodButtons=methods.map(id=>
+   `<button type="button" data-account-open="${state}" data-account-method="${id}" aria-pressed="${accountMethod===id}">${accountMethodLabels[id]}</button>`).join('');
+  $('#account-content').innerHTML=`<div id="account-methods" class="account-methods" role="group" aria-label="${register?'注册方式':'登录方式'}" ${methods.length>1?'':'hidden'}>${methodButtons}</div><form id="account-form" data-mode="${state}" data-method="${accountMethod}">
    ${identifier}
-   <label>密码<input name="password" type="password" autocomplete="${register?'new-password':'current-password'}" minlength="10" maxlength="128" required></label>
-   ${register?`<small>${accountMethod==='username'?'用户名以字母开头，使用 4–32 位字母、数字、横线或下划线。':''}密码至少 10 位。</small>`:''}
-   <button class="primary">${register?'注册并登录':'登录'}</button>
-  </form><div class="cloud-actions account-links">
-   <button class="text-button" data-account-open="${register?'login':'register'}" data-account-method="${accountMethod}">${register?'已有账号？登录':'没有账号？注册'}</button>
-   ${session?.wechatAvailable?'<a class="secondary wechat-login" href="./api/account/wechat/start">微信登录</a>':''}
+   <div class="account-field">
+    <label for="account-password">密码</label>
+    <div class="account-password">
+     <input id="account-password" name="password" type="password" autocomplete="${register?'new-password':'current-password'}" minlength="10" maxlength="128" placeholder="${register?'设置密码':'输入密码'}" ${register?'aria-describedby="account-password-hint"':''} required>
+     <button type="button" id="account-password-toggle" aria-controls="account-password" aria-pressed="false">显示</button>
+    </div>
+    ${register?'<small id="account-password-hint">至少 10 个字符</small>':''}
+   </div>
+   <button type="submit" class="primary account-submit">${register?'注册并登录':'登录'}</button>
+  </form><div class="account-links">
+   <button type="button" class="text-button" data-account-open="${register?'login':'register'}" data-account-method="${accountMethod}">${register?'已有账号？登录':'没有账号？注册'}</button>
+   ${!register&&session?.wechatAvailable?'<a class="text-button wechat-login" href="./api/account/wechat/start">微信登录</a>':''}
   </div>`;
  }
  if(!dialog.open)dialog.showModal();
@@ -191,6 +201,9 @@ async function changeAccount(operation,data,button){
  family.cancelGeneration();
  accountBusy=true;
  if(button)button.disabled=true;
+ const status=$('#account-status');
+ status.textContent=operation==='logout'?'正在退出…':operation==='register'?'正在创建账号…':'正在登录…';
+ status.classList.remove('is-error');
  try{
   const result=await requestJSON('account/'+operation,{method:'POST',data});
   family.capture();
@@ -204,11 +217,20 @@ async function changeAccount(operation,data,button){
   $('#account-dialog').close();
   toast(operation==='logout'?'已退出小声岛账号':'登录成功');
   void family.loadLibrary();
- }catch(error){$('#account-status').textContent=error.message;}
+ }catch(error){status.textContent=error.message;status.classList.add('is-error');}
  finally{accountBusy=false;if(button)button.disabled=false;}
 }
 const modelInstalled=()=>localStorage.getItem('story-island-model-version')===MODEL_REVISION;
-function persist(){try{savePrefs(prefs);}catch{toast('本机存储空间不足，请释放一些空间后重试。');}}
+function changePrefs(update){
+ const latest=loadPrefs();
+ update(latest);
+ savePrefs(latest);
+ prefs=latest;
+}
+function persist(update){
+ try{changePrefs(update);return true;}
+ catch{toast('本机存储空间不足，请释放一些空间后重试。');return false;}
+}
 function updateIcons(root=document){root.querySelectorAll('[data-icon]').forEach(e=>e.innerHTML=icon(e.dataset.icon));}
 function toast(message){$('#toast').textContent=message;$('#toast').classList.add('visible');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('visible'),3500);}
 function applyTheme(){
@@ -284,11 +306,13 @@ function renderLastReading(){
 }
 function migrateReadingProgress(){
  if (prefs.readingProgressVersion===1) return;
- for (const story of stories) {
-  if (prefs.finished.includes(story.id)&&prefs.progress[story.id]===story.paragraphs.length-1) delete prefs.progress[story.id];
- }
- prefs.readingProgressVersion=1;
- persist();
+ persist(latest=>{
+  if(latest.readingProgressVersion===1)return;
+  for(const story of stories){
+   if(latest.finished.includes(story.id)&&latest.progress[story.id]===story.paragraphs.length-1)delete latest.progress[story.id];
+  }
+  latest.readingProgressVersion=1;
+ });
 }
 const quickStoryChoices={
  short:{label:'只有 5 分钟',matches:story=>story.minutes<=5},
@@ -310,7 +334,7 @@ function renderExplore(){
   return `<button class="featured-card" data-detail="${pick.id}"><span class="featured-art">${illustration(pick)}</span><span><strong>${escape(pick.title)}</strong><small>${escape(pick.category)} · ${pick.minutes} 分钟</small></span></button>`;
  }).join('')}</div></section>`:'';
  const quickPicks=query?'':`<div class="quick-picks" role="group" aria-label="按今晚的需要选故事">${Object.entries(quickStoryChoices).map(([id,choice])=>`<button class="secondary" data-quick-story="${id}">${choice.label} ${icon('arrow')}</button>`).join('')}<button class="secondary" data-page="bedtime">${icon('moon')} 睡前共读</button></div>`;
- const entry=!query?`<div class="creative-entry"><div class="creative-entry-copy"><span>今晚，把今天的小事变成睡前故事</span><small>选一个灵感或写下今天发生的小事，立刻生成可编辑的中英双语故事。</small><div class="creative-starters" role="group" aria-label="睡前故事灵感"><button type="button" class="starter-chip" data-quick-create="今天掉了第一颗小乳牙，既有点紧张又觉得自己长大了">掉了第一颗乳牙</button><button type="button" class="starter-chip" data-quick-create="在公园的石阶旁遇到一只慢慢爬行的小蜗牛">公园里的小蜗牛</button><button type="button" class="starter-chip" data-quick-create="今晚决定抱着小熊，勇敢地自己闭上眼睛睡觉">勇敢自己睡觉</button></div></div><button class="secondary" data-page="create">进入创作小屋</button></div>`:'';
+ const entry=!query?`<div class="creative-entry"><div class="creative-entry-copy"><h2>把今天的小事编成故事</h2><div class="creative-starters" role="group" aria-label="睡前故事灵感"><button type="button" class="starter-chip" data-quick-create="今天掉了第一颗小乳牙，既有点紧张又觉得自己长大了">掉了第一颗乳牙</button><button type="button" class="starter-chip" data-quick-create="在公园的石阶旁遇到一只慢慢爬行的小蜗牛">公园里的小蜗牛</button><button type="button" class="starter-chip" data-quick-create="今晚决定抱着小熊，勇敢地自己闭上眼睛睡觉">勇敢自己睡觉</button></div></div><button class="secondary" data-page="create">进入创作小屋</button></div>`:'';
  const searchSummary=query?`<div class="search-result-bar"><span>找到 <strong>${matched.length}</strong> 个与“${escape(query)}”相关的故事</span><button type="button" class="text-button" data-clear-search>清空搜索</button></div>`:'';
  return heading('A LITTLE STORY, A LITTLE CLOSER','今晚，读一个好故事。','你来读故事，让声音点亮想象。把这一刻，留给彼此。')+(!query?renderLastReading():'')+hero+quickPicks+picks+`<section id="all-stories"><div class="section-heading"><h2>${query?'搜索结果':'所有故事'}</h2><span>${query?`共 ${matched.length} 篇`:'中英双语 · 历史、科学与成长'}</span><button class="text-button" id="random-story">随心选一本 ${icon('arrow')}</button></div>${searchSummary}${filterBar()}<div class="story-grid">${cards(matched)}</div></section>`+entry+`<div class="gentle-banner">${icon('moon')}<div><p>孩子最喜欢的讲故事的人，其实就是你。</p><small>不必完美演绎，愿意陪伴的声音，就足够动听。</small></div><button class="text-button" id="reading-guide">开启第一次共读 ${icon('arrow')}</button></div>`;
 }
@@ -506,6 +530,17 @@ function routeFromHash(){
 }
 
 function showInfo(title,body,button='知道了'){const d=$('#info-dialog');d.innerHTML=`<button class="icon-button close-dialog" data-close="info-dialog" aria-label="关闭">${icon('close')}</button><div class="info-icon">☾</div><h2>${title}</h2>${body}<button class="primary" data-close="info-dialog">${button}</button>`;if(!d.open)d.showModal();}
+function showStoryActivity(source,mode){
+ const story=localizeStory(source,mode);
+ $('#info-dialog').dataset.storyActivity=story.id;
+ showInfo('把故事，带进生活里。',`<p><strong>今日亲子小活动：</strong>${escape(story.discussion)}</p><p>和孩子一起画一张属于这个故事的明信片，在背面写下想送给谁、想说什么。也可以从故事阅读器打印正文，一起读纸上的故事。</p>`);
+}
+function leaveInfo(){
+ if(!history.state?.storyIslandActivity){$('#info-dialog').close();return;}
+ if(activityExitRequested)return;
+ activityExitRequested=true;
+ history.back();
+}
 function guide(){showInfo('故事，从你的声音开始。',`<ol><li>挑选一本故事，点击「听故事」播放预置旁白，或点击「跟读」一起读。</li><li>选择「仅跟读」或「跟读并录音」。首次准备中文识别模型时，可以先点段落下的音效。</li><li>跟读结束后，录音可在「我的书架 → 我们的声音」播放和下载。</li></ol><p>耳机能减少配乐对识别的干扰。录音默认保存在当前浏览器。</p>`);}
 function about(){
  showInfo('关于小声岛','<p>小声岛是独立的中英双语亲子共读应用。可以自己读、听旁白，也可以把朗读和音效录下来。</p><p>选择「保存到本机」可同时保存所选语言的正文和旁白。中文跟读首次需要准备离线语音模型。</p><p>小声岛账号可同步云端书架里的故事进度，并备份你选中的录音。登录后可在创作小屋使用已启用的 AI 写故事服务。</p>');
@@ -830,15 +865,21 @@ async function refreshDetailAudio(){
  const download=d.querySelector('[data-download-audio]');
  if(!download)return;
  const request=++detailAudioRequest;
- let plan=null,cached=false,failed=false;
+ let plan=null,cached=false,failed=false,offlineMode=mode;
  delete download.dataset.retryAudio;
  download.disabled=true;
  download.textContent=`正在检查${audioLanguage(mode)}离线旁白…`;
  try{
   plan=await storyAudioPlan(source,mode);
   if(plan&&(!navigator.onLine||prefs.downloads.includes(id)))cached=await hasSavedStoryAudio(source,mode,plan);
+  if(!cached&&!navigator.onLine&&d.dataset.languageSelected!=='true')offlineMode=await offlineReadingMode(source,mode);
  }catch{failed=true;}
  if(request!==detailAudioRequest||!d.open||!download.isConnected)return;
+ const listenBtn=d.querySelector('[data-listen-pack]');
+ if(listenBtn){
+  listenBtn.innerHTML=`${icon('headphones')} 听故事`;
+  listenBtn.title=offlineMode===mode?'':`可离线播放${audioLanguage(offlineMode)}旁白`;
+ }
  const available=Boolean(plan&&(navigator.onLine||cached));
  if(available){updateAudioDownload(download,id,mode,plan,prefs.downloads.includes(id)&&cached);return;}
  if(navigator.onLine&&failed){
@@ -848,8 +889,7 @@ async function refreshDetailAudio(){
   return;
  }
  download.textContent=prefs.downloads.includes(id)?'正文可离线 · 待补齐 Qwen 旁白':`待补齐${audioLanguage(mode)} Qwen 旁白`;
- const listenBtn=d.querySelector('[data-listen-pack]');
- if(listenBtn&&!(qwenServiceDraft&&qwenToken.trim())){
+ if(listenBtn&&offlineMode===mode&&!(qwenServiceDraft&&qwenToken.trim())){
   listenBtn.innerHTML=`${icon('headphones')} 待补齐 Qwen 旁白`;
   listenBtn.title='可在共读设置连接 Qwen 服务，或运行脚本生成离线 Qwen 音轨';
  }
@@ -862,7 +902,15 @@ function refreshDetail(id){
  const dialog=$('#detail-dialog');
  if(dialog.open&&dialog.dataset.story===id)showDetail(id,dialog.dataset.mode,dialog.dataset.languageSelected==='true');
 }
-function toggleFavorite(id){const i=prefs.favorites.indexOf(id);i<0?prefs.favorites.push(id):prefs.favorites.splice(i,1);persist();toast(i<0?'已把喜欢的故事放进书架':'已取消收藏');render();refreshDetail(id);if(readStory)updateReaderFavorite();}
+function toggleFavorite(id){
+ if(!persist(latest=>{
+  const index=latest.favorites.indexOf(id);
+  if(index<0)latest.favorites.push(id);
+  else latest.favorites.splice(index,1);
+ }))return;
+ toast(prefs.favorites.includes(id)?'已把喜欢的故事放进书架':'已取消收藏');
+ render();refreshDetail(id);if(readStory)updateReaderFavorite();
+}
 async function waitForOfflineShell(){
  const workers=navigator.serviceWorker;
  if(!workers||!window.caches)throw new Error('当前浏览器无法保存离线故事，请使用新版浏览器。');
@@ -965,7 +1013,7 @@ async function removeOfflineStory(id,button){
   const story=stories.find(item=>item.id===id);
   const resources=await offlineAudioResources(new Set([savedStoryCopy(id,editions),story]));
   if(resources.size){
-   const otherIds=new Set(prefs.downloads.filter(item=>item!==id));
+   const otherIds=new Set(loadPrefs().downloads.filter(item=>item!==id));
    const retainedEditions=new Set(stories.filter(item=>otherIds.has(item.id)));
    for(const other of otherIds)retainedEditions.add(savedStoryCopy(other,editions));
    const retained=await offlineAudioResources(retainedEditions);
@@ -974,12 +1022,11 @@ async function removeOfflineStory(id,button){
     for(const url of urls)if(!retained.get(name)?.has(url))await cache.delete(url);
    }
   }
-  const downloads=prefs.downloads.filter(item=>item!==id);
-  savePrefs({...prefs,downloads});
-  prefs.downloads=downloads;
-  if(Object.hasOwn(editions,id)){
-   delete editions[id];
-   localStorage.setItem(offlineCatalogKey,JSON.stringify(editions));
+  changePrefs(latest=>{latest.downloads=latest.downloads.filter(item=>item!==id);});
+  const latestEditions=savedEditions();
+  if(Object.hasOwn(latestEditions,id)){
+   delete latestEditions[id];
+   localStorage.setItem(offlineCatalogKey,JSON.stringify(latestEditions));
   }
   const voices=savedVoiceClips();
   if(Object.hasOwn(voices,id)){
@@ -1009,11 +1056,8 @@ function restoreOfflineEditions(){
 }
 function saveStoryText(story){
  if(!saveOfflineEdition(story))throw new Error('未能保存正文，请检查本机存储。');
- if(prefs.downloads.includes(story.id))return;
- const updated={...prefs,downloads:[...prefs.downloads,story.id]};
- try{savePrefs(updated);}
+ try{changePrefs(latest=>{if(!latest.downloads.includes(story.id))latest.downloads.push(story.id);});}
  catch{throw new Error('本机空间不足，无法完成离线保存。');}
- prefs.downloads=updated.downloads;
 }
 async function downloadStory(id,button){
  if(removingOfflineStory){toast('正在移除离线资源，请稍后再保存。');return;}
@@ -1063,10 +1107,7 @@ async function downloadStoryAudio(id,mode,button){
    updateProgress();
   }
   rememberVoicePlan(story,plan);
-  if(!Object.hasOwn(prefs.storyModes,id)){
-   prefs.storyModes[id]=mode;
-   persist();
-  }
+  persist(latest=>{if(!Object.hasOwn(latest.storyModes,id))latest.storyModes[id]=mode;});
   toast(audioLanguage(mode)+'正文和旁白已保存，可离线播放。');
  }catch(error){toast(error.message);}
  finally{
@@ -1122,6 +1163,7 @@ function setReaderFocusMode(enabled){
 async function playReaderCue(paragraph,index,manual=false){
  const session=readSession,activeEngine=engine;
  const current=()=>session===readSession&&engine===activeEngine&&!readerClosing;
+ updateReaderAudioSession();
  try{
   if(!await sounds.play(paragraph.cue)||!current())return;
   activeEngine.fired.add(index);
@@ -1145,6 +1187,7 @@ async function playReaderCue(paragraph,index,manual=false){
 async function updateReaderMusic(){
  const button=$('#reader-music');
  if(!button)return;
+ updateReaderAudioSession();
  button.setAttribute('aria-pressed',String(readerMusicEnabled));
  button.textContent=readerMusicEnabled?'背景音乐 · 开':'背景音乐 · 关';
  if(!readerMusicEnabled||!readSource||readerClosing||pageDeparting){
@@ -1198,8 +1241,7 @@ function updateAfterStoryUI(){
 }
 function setAfterStoryMode(mode){
  const next=['stop','bedtime','next','loop'].includes(mode)?mode:'stop';
- prefs.afterStoryMode=next;
- persist();
+ if(!persist(latest=>{latest.afterStoryMode=next;}))return;
  clearAfterStoryAuto();
  updateAfterStoryUI();
  toast(afterStoryToasts[next]);
@@ -1341,20 +1383,16 @@ function positionChanged(i,saveProgress){
  }
  document.querySelectorAll('.story-paragraph').forEach((p,n)=>p.classList.toggle('current',n===i));
  $('#paragraph-number').textContent=`${i+1} / ${readStory.paragraphs.length}`;
- const pct=((i+1)/readStory.paragraphs.length*100)+'%';
- $('#reading-progress').style.width=pct;
- const focusBar=$('#focus-progress');
- if(focusBar)focusBar.style.width=pct;
+ $('#reading-progress').style.width=((i+1)/readStory.paragraphs.length*100)+'%';
  $('#previous-paragraph').disabled=i===0;
  $('#next-paragraph').disabled=i===readStory.paragraphs.length-1;
  if(saveProgress){
   if(readSource.source==='cloud')family.syncProgress(readStory.id,i,preferredReadingMode);
-  else{
-   prefs.progress[readStory.id]=i;
-   prefs.storyModes[readStory.id]=preferredReadingMode;
-   prefs.lastReading={id:readStory.id,mode:preferredReadingMode,at:Date.now()};
-   persist();
-  }
+  else persist(latest=>{
+   latest.progress[readStory.id]=i;
+   latest.storyModes[readStory.id]=preferredReadingMode;
+   latest.lastReading={id:readStory.id,mode:preferredReadingMode,at:Date.now()};
+  });
  }
  if(!document.hidden&&(follow||narrating))scrollToReaderParagraph(i);
 }
@@ -1393,10 +1431,23 @@ function seek(index,replay=false){
  scrollToReaderParagraph(engine.current);
 }
 function recordingActive(){return Boolean(recorder&&recorder.state!=='inactive');}
+function updateReaderAudioSession(entering=false){
+ const session=navigator.audioSession;
+ if(!session)return;
+ const recording=follow?.recognizing||follow?.startingRecording||recordingActive();
+ const type=recording?'play-and-record':entering||readStory&&!readerClosing&&!pageDeparting?'playback':'auto';
+ try{if(session.type!==type)session.type=type;}catch{}
+}
+function primeReaderAudio(entering=false){
+ updateReaderAudioSession(entering);
+ void sounds.init().catch(()=>{});
+}
 function releaseMic(){
- if(follow?.recognizing||follow?.startingRecording||recordingActive())return;
- stream?.getTracks().forEach(track=>track.stop());
- stream=null;
+ if(!follow?.recognizing&&!follow?.startingRecording&&!recordingActive()){
+  stream?.getTracks().forEach(track=>track.stop());
+  stream=null;
+ }
+ updateReaderAudioSession();
 }
 async function getMic(){
  if(stream?.active)return stream;
@@ -1430,14 +1481,14 @@ async function beginFollow(record,{fromPref=false}={}){
  const dialog=$('#follow-dialog');
  if((!fromPref&&!dialog.open)||!readStory||readerClosing||follow||recorder)return;
  if(!fromPref&&$('#follow-remember')?.checked){
-  prefs.defaultFollowMode=record?'record':'read';
-  persist();
+  persist(latest=>{latest.defaultFollowMode=record?'record':'read';});
  }
  if(dialog.open)dialog.close();
  saveManualReadingPosition();
  stopNarration();
  const request={recognizing:readingMode!=='en',startingRecording:record,status:''};
  follow=request;
+ primeReaderAudio();
  const button=$('#follow-button');
  button.classList.add('is-active');
  readerToolState(button,'stop','结束跟读','结束跟读');
@@ -1498,10 +1549,12 @@ async function startFollowRecording(request){
   if(capacity.quota&&capacity.remaining<20*1024*1024)throw new Error('本机可用空间不足 20 MB，请先导出并删除部分录音。');
   const mic=await getMic();
   if(!current())return;
+  const destination=sounds.prepareRecording();
+  music.connectRecording();
   micSource=sounds.context.createMediaStreamSource(mic);
-  micSource.connect(sounds.recordingDestination);
+  micSource.connect(destination);
   const mime=recordingMime();
-  const activeRecorder=mime?new MediaRecorder(sounds.recordingDestination.stream,{mimeType:mime}):new MediaRecorder(sounds.recordingDestination.stream);
+  const activeRecorder=mime?new MediaRecorder(destination.stream,{mimeType:mime}):new MediaRecorder(destination.stream);
   const chunks=[],startedAt=performance.now();
   let errorTimer,finalized=false,recordingError=false;
   activeRecorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};
@@ -1589,9 +1642,7 @@ function showNarrationPaused(){
  readerVoiceStatus('旁白已暂停，可从当前段继续。');
 }
 function mediaSessionState(state){
- if(navigator.audioSession){
-  try{navigator.audioSession.type=state==='none'?'auto':'playback';}catch{}
- }
+ updateReaderAudioSession();
  if(!navigator.mediaSession)return;
  navigator.mediaSession.playbackState=state;
  if(state==='none'){
@@ -1637,6 +1688,7 @@ function finishNarration(){
   afterStoryAutoTimer=setTimeout(()=>{
    afterStoryAutoTimer=null;
    if(session!==readSession||!readStory||readerClosing)return;
+   resetNarrationEffects();
    engine?.seek(0);
    void toggleNarration();
   },1800);
@@ -1688,6 +1740,19 @@ function continuousTrack(source,mode,textHashes){
  if(entry?.voice!=='Vivian'||!track||!/^[a-z0-9-]+\.mp3$/.test(track.file)||!track.segments?.length)return null;
  return textHashes?.every(([language,hash])=>entry.textHashes?.[language]===hash)?track:null;
 }
+function resetNarrationEffects(){
+ engine.reset();
+ $('#reader').querySelectorAll('.cue-button.played').forEach(button=>button.classList.remove('played'));
+}
+function markNarrating(message){
+ stopFollow();
+ narrating=true;
+ const button=$('#listen-button');
+ button.classList.add('is-active');
+ readerToolState(button,'pause','暂停旁白','暂停旁白');
+ readerVoiceStatus(message);
+ void updateReaderMusic();
+}
 function startContinuousNarration(track,retry){
  const provider=narrationProvider(),label='Qwen';
  if(!continuousPlayer){
@@ -1695,7 +1760,7 @@ function startContinuousNarration(track,retry){
   let last=null;
   const getSegment=time=>track.segments.findLast(segment=>segment[0]<=Math.round(time*1000))??track.segments[0];
   const current=()=>continuousPlayer===player&&session===readSession&&!readerClosing;
-  const player=new ContinuousPlayer(track,{
+  const player=new ContinuousPlayer(track,narrationAudio??=new Audio(),{
    playbackRate:prefs.playbackRate??1,
    onWaiting:()=>{if(current())readerVoiceStatus('正在缓冲旁白，配乐继续播放…');},
    onProgress:time=>{
@@ -1712,12 +1777,15 @@ function startContinuousNarration(track,retry){
    onEnded:()=>{
     if(!current())return;
     engine.seek(track.segments.at(-1)[1]);
-    finishNarration();
+    if(track.interruption){
+     stopNarration();
+     showNarrationRetry(track.interruption.job,track.interruption.error.message);
+    }else finishNarration();
    },
    onError:(error,missing)=>{
     if(!current())return;
     const [,i,language]=getSegment(player.audio.currentTime);
-    if(missing){
+    if(missing&&track.file){
      stopNarration();
      void startPackNarration({i,language,provider});
      return;
@@ -1735,16 +1803,10 @@ function startContinuousNarration(track,retry){
    }catch{}
   }
  }
- stopFollow();
- narrating=true;
+ markNarrating('正在缓冲旁白…');
  narrationNotice='';
  narrationRetry=null;
  mediaSessionState('playing');
- const button=$('#listen-button');
- button.classList.add('is-active');
- readerToolState(button,'pause','暂停旁白','暂停旁白');
- readerVoiceStatus('正在缓冲旁白…');
- void updateReaderMusic();
  const paragraph=retry?.i??engine.current;
  const initial=track.segments.find(([,i,language])=>i===paragraph&&(!retry?.language||language===retry.language));
  void continuousPlayer.play(continuousPlayer.started?undefined:(initial?.[0]??0)/1000);
@@ -1753,31 +1815,23 @@ function startContinuousNarration(track,retry){
 async function startPackNarration(retry=null){
  if(recorder){toast('请先结束跟读并保存录音。');return;}
  if(readingMode==='dual'&&!hasEnglish(readSource)){toast('英文尚未补齐，请先切换中文朗读。');return;}
- stopFollow();narrating=true;const token=++narrationToken,session=readSession,source=readSource,languages=readingMode==='dual'?['zh','en']:[readStory.language],start=retry?.i??engine.current;
- const provider=narrationProvider(),narrator=qwen;
+ const token=++narrationToken,session=readSession,source=readSource,languages=readingMode==='dual'?['zh','en']:[readStory.language],start=retry?.i??engine.current;
+ const provider=narrationProvider();
  const live=provider==='qwen-service';
- const label='Qwen';
  narrationAbort=new AbortController();
  const signal=narrationAbort.signal,options=live?generatedNarrationOptions(signal):{provider,signal};
- const button=$('#listen-button');
- button.classList.add('is-active');
- readerToolState(button,'pause','暂停旁白','暂停旁白');
- readerVoiceStatus(live?'正在准备故事旁白…':'正在查找故事旁白…');
- void updateReaderMusic();
+ markNarrating(live?'正在准备故事旁白…':'正在查找故事旁白…');
  let unfinished={i:start,language:retry?.language??languages[0],provider};
  currentParagraphAudio=unfinished;
  try{
-  // Resume Web Audio during the initiating tap, before awaiting network/model work.
-  const context=await deadline(sounds.init(),8000,'音频启动超时，请重试。');
   if(live)await narrationJobs.get(source.id)?.task;
   const plan=live?null:await readerPackPlan;
   if(signal.aborted||token!==narrationToken||session!==readSession)return;
-  const firstLanguage=retry?Math.max(0,languages.indexOf(retry.language)):0;
-  const versions=Object.fromEntries(languages.map(language=>[language,localizeStory(source,language)]));
   if(!live&&!plan){
    if(qwenServiceDraft&&qwenToken.trim()){
     stopNarration();
-    await toggleNarration('qwen-service');
+    readerNarrationProvider='qwen-service';
+    await startPackNarration(retry);
     return;
    }
    const message=!navigator.onLine
@@ -1788,32 +1842,29 @@ async function startPackNarration(retry=null){
    readerVoiceStatus(message);
    return;
   }
+  const firstLanguage=retry?Math.max(0,languages.indexOf(retry.language)):0;
   const clips=Object.fromEntries(languages.map(language=>[
    language,plan?.filter(part=>part.language===language)??null
   ]));
+  const versions=Object.fromEntries(languages.map(language=>[language,localizeStory(source,language)]));
   const jobs=[];
   for(let i=start;i<source.paragraphs.length;i++){
    for(let n=i===start?firstLanguage:0;n<languages.length;n++){
     const language=languages[n];
-    jobs.push({i,n,language,text:versions[language].paragraphs[i].text,entry:clips[language]?.[i]?.entry});
+    jobs.push({i,language,provider,text:versions[language].paragraphs[i].text,entry:clips[language]?.[i]?.entry});
    }
   }
-  const prepare=job=>narrator.audio(job.text,job.language,{...options,packClip:job.entry}).then(audio=>({audio}),error=>({error}));
-  let pending=prepare(jobs[0]);
-  for(let j=0;j<jobs.length;j++){
-   if(signal.aborted||token!==narrationToken||session!==readSession)return;
-   unfinished={...jobs[j],provider};
-   currentParagraphAudio=unfinished;
-   const {i,n,language}=unfinished;$('#voice-status').textContent=`准备第 ${i+1} 段${audioLanguage(language)}旁白…`;
-   const result=await pending;if(result.error)throw result.error;
-   if(signal.aborted||token!==narrationToken||session!==readSession)return;
-   // At most one paragraph is prefetched while the current audio plays.
-   // Both requests and audio share the same cancellation signal.
-   pending=j+1<jobs.length?prepare(jobs[j+1]):null;
-   engine.seek(i);if(n===0)engine.trigger(i);$('#voice-status').textContent=`${label} · ${audioLanguage(language)}朗读中`;
-   await narrator.play(result.audio,context,signal,prefs.playbackRate??1);
-  }
-  if(token===narrationToken)finishNarration();
+  // Assemble the available clips so playback can cross paragraph boundaries while scripts are suspended.
+  const {blob,starts,error}=await storyAudioTrack(jobs,(job,index)=>{
+   if(signal.aborted)throw new DOMException('已停止朗读','AbortError');
+   unfinished=job;
+   readerVoiceStatus(`正在准备旁白 ${index+1}/${jobs.length}…`);
+   return qwen.audio(job.text,job.language,{...options,packClip:job.entry});
+  },{keepPrefix:true});
+  if(signal.aborted||token!==narrationToken||session!==readSession)return;
+  const segments=starts.map((time,index)=>[time,jobs[index].i,jobs[index].language]);
+  const interruption=error?{job:unfinished,error}:null;
+  startContinuousNarration({blob,segments,interruption},retry);
  }catch(e){
   if(token!==narrationToken)return;
   stopNarration();
@@ -1826,20 +1877,20 @@ async function toggleNarration(provider=defaultNarrationProvider()){
  if(continuousPlayer&&narrationProvider()===provider){startContinuousNarration(continuousPlayer.track);return;}
  saveManualReadingPosition();
  const retry=narrationRetry?.provider===provider?narrationRetry:narrationNotice==='finished'?{i:0}:null;
+ if(narrationNotice==='finished')resetNarrationEffects();
  const previousAttempt=Boolean(narrationNotice||narrating);
  stopNarration();
  readerNarrationProvider=provider;
  if(provider!=='qwen-service'){
   const request=narrationToken,source=readSource,mode=readingMode;
+  currentParagraphAudio={i:retry?.i??engine.current,language:retry?.language??(mode==='en'?'en':'zh'),provider};
+  markNarrating('正在查找故事旁白…');
   const hashes=await readerTextHashes;
-  const track=continuousTrack(source,mode,hashes)??await deadline((async()=>{
-   const pending=continuousReady;
-   await pending;
-   const existing=continuousTrack(source,mode,hashes);
-   if(existing||pending||!navigator.onLine||!isPublishedStory(source))return existing;
-   await loadContinuousTracks({refresh:true});
-   return continuousTrack(source,mode,hashes);
-  })(),700,'').catch(()=>null);
+  let track=continuousTrack(source,mode,hashes);
+  if(!track&&navigator.onLine&&isPublishedStory(source)){
+   await (continuousReady??loadContinuousTracks({refresh:true}));
+   track=continuousTrack(source,mode,hashes);
+  }
   if(request!==narrationToken||!readSource||readerClosing)return;
   if(track){startContinuousNarration(track,retry);return;}
  }
@@ -1921,11 +1972,28 @@ async function restoreStoryHistory(state,catalogReady){
    resumeParagraph:catalogReady&&!restoreCloudProgress?target.paragraph:null,
    restoreCloudProgress
   });
- }else showDetail(target.id,target.mode,target.languageSelected);
+ }else{
+  showDetail(target.id,target.mode,target.languageSelected);
+  if(state.storyIslandActivity)showStoryActivity(source,target.mode);
+ }
 }
 window.addEventListener('popstate',event=>{
  detailExitRequested=false;
+ activityExitRequested=false;
  const target=event.state;
+ const info=$('#info-dialog'),activityOpen=Boolean(info.dataset.storyActivity);
+ if(activityOpen&&!target?.storyIslandActivity){
+  delete info.dataset.storyActivity;
+  info.close();
+ }
+ const detail=$('#detail-dialog'),storyDetail=target?.storyIslandDetail;
+ if((activityOpen||target?.storyIslandActivity)&&detail.open&&storyDetail?.id===detail.dataset.story&&storyDetail.mode===detail.dataset.mode){
+  if(target.storyIslandActivity){
+   const story=storyForView(storyDetail.id);
+   if(story)showStoryActivity(story,storyDetail.mode);
+  }
+  return;
+ }
  if(target?.storyIslandReader){
   if(!readStory||readerClosing||readSource.id!==target.storyIslandReader.id)void restoreStoryHistory(target);
   return;
@@ -1939,7 +2007,7 @@ window.addEventListener('popstate',event=>{
   if(target?.storyIslandDetail)void restoreStoryHistory(target);
  });
 });
-async function finishStory(){const s=readStory;let ritualFinished;try{ritualFinished=await creative.readingFinished(s);}catch(e){toast('仪式进度暂未保存，请重试。');return;}if(readSource.source==='cloud')family.syncProgress(s.id,null,preferredReadingMode);else{if(!prefs.finished.includes(s.id))prefs.finished.push(s.id);delete prefs.progress[s.id];persist();}await leaveReader({savePosition:false});if(ritualFinished){navigate('bedtime');return;}showInfo('一个小问题，一起想一想。',`<p lang="${s.language==='en'?'en':'zh-CN'}">${escape(s.question)}</p><div class="quiz-options">${s.answers.map((a,i)=>`<button class="quiz-option" data-answer="${i}" data-story="${s.id}">${String.fromCharCode(65+i)}. ${escape(a)}</button>`).join('')}</div><div class="quiz-feedback" id="quiz-feedback" aria-live="polite"></div><p><strong>再聊一聊：</strong>${escape(s.discussion)}</p>`,'把这份晚安收好');}
+async function finishStory(){const s=readStory;let ritualFinished;try{ritualFinished=await creative.readingFinished(s);}catch(e){toast('仪式进度暂未保存，请重试。');return;}if(readSource.source==='cloud')family.syncProgress(s.id,null,preferredReadingMode);else persist(latest=>{if(!latest.finished.includes(s.id))latest.finished.push(s.id);delete latest.progress[s.id];});await leaveReader({savePosition:false});if(ritualFinished){navigate('bedtime');return;}showInfo('一个小问题，一起想一想。',`<p lang="${s.language==='en'?'en':'zh-CN'}">${escape(s.question)}</p><div class="quiz-options">${s.answers.map((a,i)=>`<button class="quiz-option" data-answer="${i}" data-story="${s.id}">${String.fromCharCode(65+i)}. ${escape(a)}</button>`).join('')}</div><div class="quiz-feedback" id="quiz-feedback" aria-live="polite"></div><p><strong>再聊一聊：</strong>${escape(s.discussion)}</p>`,'把这份晚安收好');}
 async function installModel(file=null,repair=false){
  if(modelBusy)return;modelBusy=true;const b=$('#install-model');if(b)b.disabled=true;
  const progress=(percent,state)=>{const bar=$('#model-progress-bar'),status=$('#model-status');if(bar)bar.style.width=percent+'%';if(status)status.textContent=state.message;};
@@ -1957,7 +2025,7 @@ async function pauseForBackground(exiting){
  saveManualReadingPosition();
  if(exiting)music.stop();
  if(!readStory)return;
- if(narrating&&(exiting||!continuousPlayer))pauseNarration();
+ if(narrating&&exiting)pauseNarration();
  if(!follow&&!recorder)return;
  stopFollow();
  sounds.stop();
@@ -1975,7 +2043,11 @@ function suspendPage(exiting=false){
 }
 function resumePage(){
  pageDeparting=false;
- if(document.visibilityState==='visible'&&readStory)void updateReaderMusic();
+ if(document.visibilityState==='visible'&&readStory){
+  updateReaderAudioSession();
+  continuousPlayer?.resumeWhenVisible();
+  void updateReaderMusic();
+ }
  if(document.visibilityState!=='visible'||foregroundRefresh)return;
  updateNetworkStatus();
  if(!navigator.onLine||accountBusy)return;
@@ -2118,6 +2190,13 @@ async function exportRecording(id,share=false){
 document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b||b.disabled)return;
  if(b.dataset.beginFollow){await beginFollow(b.dataset.beginFollow==='record');return;}
  if(b.hasAttribute('data-retry-recording-backups')){void refreshRecordingBackups?.({verifyAccount:true});return;}
+ if(b.id==='account-password-toggle'){
+  const input=$('#account-password'),visible=input.type==='password';
+  input.type=visible?'text':'password';
+  b.textContent=visible?'隐藏':'显示';
+  b.setAttribute('aria-pressed',String(visible));
+  return;
+ }
  if(b.hasAttribute('data-account-open')){
   if(!accountBusy){
    openAccount(b.dataset.accountOpen,b.dataset.accountMethod);
@@ -2146,7 +2225,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
   if(languageSwitchBusy||mode===readingMode)return;
   languageSwitchBusy=true;
   const wasNarrating=narrating,wasPaused=narrationNotice==='paused',provider=narrationProvider();
-  if(wasNarrating)void sounds.init().catch(()=>{});
+  if(wasNarrating)primeReaderAudio();
   try{
    const opened=await openReader(readStory.id,mode,{
     playMusic:readerMusicEnabled,
@@ -2154,8 +2233,8 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
    });
    if(!opened)return;
    $(`[data-reading-mode="${mode}"]`)?.focus({preventScroll:true});
-   if(wasNarrating&&!document.hidden)void toggleNarration(provider);
-   else if(wasNarrating||wasPaused)showNarrationPaused();
+   if(wasNarrating)void toggleNarration(provider);
+   else if(wasPaused)showNarrationPaused();
   }finally{languageSwitchBusy=false;}
   return;
  }
@@ -2165,17 +2244,19 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
  if(b.dataset.listenPack){
   b.disabled=true;
   try{
-   void sounds.init().catch(()=>{});
+   primeReaderAudio(true);
+   narrationAudio=activateNarrationAudio(narrationAudio);
    const source=storyForView(b.dataset.listenPack);
    if(!source)return;
-   const opened=await openReader(source.id,detailMode(b),{preferOfflineAudio:false,trigger:b});
+   const dialog=b.closest('#detail-dialog');
+   const opened=await openReader(source.id,detailMode(b),{preferOfflineAudio:dialog?.dataset.languageSelected!=='true',trigger:b});
    if(opened)await toggleNarration();
   }catch(error){toast(error.message);}
   finally{b.disabled=false;}
   return;
  }
  if(b.dataset.read){
-  void sounds.init().catch(()=>{});
+  primeReaderAudio(true);
   const dialog=b.closest('#detail-dialog');
   await openReader(b.dataset.read,detailMode(b),{
    startOver:b.hasAttribute('data-start-over'),
@@ -2193,6 +2274,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
  }
  if(b.dataset.close){
   if(b.dataset.close==='detail-dialog')leaveDetail();
+  else if(b.dataset.close==='info-dialog')leaveInfo();
   else $('#'+b.dataset.close).close();
   return;
  }
@@ -2206,8 +2288,8 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
  if(b.dataset.activity){
   const source=storyForView(b.dataset.activity);
   if(!source)return;
-  const story=localizeStory(source,detailMode(b));
-  showInfo('把故事，带进生活里。',`<p><strong>今日亲子小活动：</strong>${escape(story.discussion)}</p><p>和孩子一起画一张属于这个故事的明信片，在背面写下想送给谁、想说什么。也可以从故事阅读器打印正文，一起读纸上的故事。</p>`);
+  history.pushState({...history.state,storyIslandActivity:true},'');
+  showStoryActivity(source,detailMode(b));
   return;
  }
  if(b.dataset.cue!==undefined&&readStory){const i=Number(b.dataset.cue);await playReaderCue(readStory.paragraphs[i],i,true);return;}
@@ -2238,17 +2320,26 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
  switch(b.id){
   case 'help-button':case 'reading-guide':case 'settings-guide':guide();break;
   case 'about-button':case 'about-settings':about();break;
-  case 'topbar-dark':case 'reader-dark':prefs.dark=!prefs.dark;persist();applyTheme();toast(prefs.dark?'已开启暖夜灯护眼模式':'已切换回日光纸模式');if(page==='settings')render();break;
+  case 'topbar-dark':case 'reader-dark':if(!persist(latest=>{latest.dark=!latest.dark;}))break;applyTheme();toast(prefs.dark?'已开启暖夜灯护眼模式':'已切换回日光纸模式');if(page==='settings')render();break;
   case 'random-story':{const list=filtered(publicStories());if(list.length)showDetail(list[Math.floor(Math.random()*list.length)].id,undefined,false,b);else toast('当前筛选没有故事，换个分类试试。');break;}
   case 'reader-close':await leaveReader();break;
   case 'reader-favorite':toggleFavorite(readStory.id);break;
-  case 'reader-font':prefs.fontSize=prefs.fontSize>=30?18:prefs.fontSize+2;persist();applyTheme();toast('字号已调整为 '+prefs.fontSize+'px');break;
+  case 'reader-font':if(!persist(latest=>{latest.fontSize=latest.fontSize>=30?18:latest.fontSize+2;}))break;applyTheme();toast('字号已调整为 '+prefs.fontSize+'px');break;
   case 'reader-print':printStory(readSource,readingMode);break;
   case 'previous-paragraph':seek(engine.current-1);break;
   case 'next-paragraph':seek(engine.current+1);break;
   case 'follow-button':setReaderFocusMode(false);toggleFollow();break;
   case 'reader-narration-export':await exportCreatedNarration(b);break;
-  case 'listen-button':if(narrating)pauseNarration();else await toggleNarration();break;
+  case 'listen-button':
+   if(narrating)pauseNarration();
+   else{
+    if(!recorder){
+     primeReaderAudio();
+     narrationAudio=activateNarrationAudio(narrationAudio);
+    }
+    await toggleNarration();
+   }
+   break;
   case 'reader-music':
    readerMusicEnabled=!readerMusicEnabled;
    await updateReaderMusic();
@@ -2266,7 +2357,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
   case 'check-qwen':await checkQwen();break;
   case 'import-model':if(!modelBusy)$('#model-file').click();break;
   case 'repair-model':await installModel(null,true);break;
-  case 'dark-setting':prefs.dark=!prefs.dark;persist();applyTheme();b.setAttribute('aria-checked',prefs.dark);break;
+  case 'dark-setting':if(!persist(latest=>{latest.dark=!latest.dark;}))break;applyTheme();b.setAttribute('aria-checked',prefs.dark);break;
   case 'cache-all':
    b.disabled=true;
    try{
@@ -2306,23 +2397,43 @@ $('#search').addEventListener('input',e=>{
 });
 document.addEventListener('change',e=>{
  if(e.target.id==='tts-provider'){
-  prefs.ttsProvider=e.target.value;
-  persist();
+  persist(latest=>{latest.ttsProvider=e.target.value;});
   qwenStatus='请选择并检查对应的 Qwen 声音来源。';
   render();
  }
  if(e.target.id==='age-filter'){age=e.target.value;render();}
- if(e.target.id==='follow-mode-setting'){prefs.defaultFollowMode=e.target.value;persist();toast('已更新默认跟读方式');}
+ if(e.target.id==='follow-mode-setting'){if(persist(latest=>{latest.defaultFollowMode=e.target.value;}))toast('已更新默认跟读方式');}
  if(e.target.id==='reader-speed'){
-  prefs.playbackRate=Number(e.target.value)||1;
-  persist();
+  if(!persist(latest=>{latest.playbackRate=Number(e.target.value)||1;}))return;
   continuousPlayer?.setRate(prefs.playbackRate);
-  qwen.setRate(prefs.playbackRate);
   toast(`旁白语速已调整为 ${prefs.playbackRate}x`);
  }
  if(e.target.id==='reader-after-story'){setAfterStoryMode(e.target.value);}
 });
-document.addEventListener('input',e=>{if(e.target.id==='qwen-service-url'){qwenServiceDraft=e.target.value.trim();try{serviceURL(qwenServiceDraft);prefs.qwenServiceURL=qwenServiceDraft;persist();}catch{}}if(e.target.id==='qwen-service-token')qwenToken=e.target.value;if(e.target.id==='volume-setting'){prefs.volume=Number(e.target.value);sounds.setVolume(prefs.volume);$('#volume-value').textContent=Math.round(prefs.volume*100)+'%';persist();}if(e.target.id==='music-volume-setting'||e.target.id==='reader-music-volume'){prefs.musicVolume=Number(e.target.value);music.setVolumeMultiplier(prefs.musicVolume);const pct=Math.round(prefs.musicVolume*100)+'%';const sEl=$('#music-volume-value');if(sEl)sEl.textContent=pct;const rEl=$('#reader-music-vol-val');if(rEl)rEl.textContent=pct;persist();}if(e.target.id==='font-setting'){prefs.fontSize=Number(e.target.value);$('#font-value').textContent=prefs.fontSize+'px';applyTheme();persist();}});
+document.addEventListener('input',e=>{
+ const {id,value}=e.target;
+ if(id==='qwen-service-url'){
+  qwenServiceDraft=value.trim();
+  try{serviceURL(qwenServiceDraft);persist(latest=>{latest.qwenServiceURL=qwenServiceDraft;});}catch{}
+ }
+ if(id==='qwen-service-token')qwenToken=value;
+ if(id==='volume-setting'&&persist(latest=>{latest.volume=Number(value); })){
+  sounds.setVolume(prefs.volume);
+  $('#volume-value').textContent=Math.round(prefs.volume*100)+'%';
+ }
+ if((id==='music-volume-setting'||id==='reader-music-volume')&&persist(latest=>{latest.musicVolume=Number(value); })){
+  music.setVolumeMultiplier(prefs.musicVolume);
+  const label=Math.round(prefs.musicVolume*100)+'%';
+  for(const selector of ['#music-volume-value','#reader-music-vol-val']){
+   const element=$(selector);
+   if(element)element.textContent=label;
+  }
+ }
+ if(id==='font-setting'&&persist(latest=>{latest.fontSize=Number(value); })){
+  $('#font-value').textContent=prefs.fontSize+'px';
+  applyTheme();
+ }
+});
 $('#reader').addEventListener('click',e=>{
  if(!readStory||readerClosing)return;
  if(!e.target.closest('.reader-container'))return;
@@ -2388,8 +2499,14 @@ document.querySelectorAll('dialog').forEach(dialog=>dialog.addEventListener('cli
  const bounds=dialog.getBoundingClientRect();
  if(event.clientX>=bounds.left&&event.clientX<=bounds.right&&event.clientY>=bounds.top&&event.clientY<=bounds.bottom)return;
  if(dialog.id==='detail-dialog')leaveDetail();
+ else if(dialog.id==='info-dialog')leaveInfo();
  else dialog.close();
 }));
+$('#info-dialog').addEventListener('cancel',event=>{
+ if(!history.state?.storyIslandActivity)return;
+ event.preventDefault();
+ leaveInfo();
+});
 $('#detail-dialog').addEventListener('cancel',event=>{
  event.preventDefault();
  leaveDetail();
@@ -2411,6 +2528,17 @@ window.addEventListener('hashchange',()=>{
   $('#search').value='';
   render();
  }
+});
+window.addEventListener('storage',event=>{
+ if(event.storageArea!==localStorage||event.key!==PREFS_KEY)return;
+ const latest=loadPrefs();
+ if(qwenServiceDraft===prefs.qwenServiceURL)qwenServiceDraft=latest.qwenServiceURL;
+ prefs=latest;
+ applyTheme();sounds.setVolume(prefs.volume);music.setVolumeMultiplier(prefs.musicVolume);
+ if(readStory){updateReaderFavorite();return;}
+ if(page==='explore'||page==='library')render();
+ const detail=$('#detail-dialog');
+ if(detail.open&&!$('#info-dialog').open)refreshDetail(detail.dataset.story);
 });
 window.addEventListener('focus',()=>{
  if(document.visibilityState!=='visible'||!navigator.onLine||accountBusy||foregroundRefresh)return;
@@ -2448,7 +2576,7 @@ window.addEventListener('offline',()=>{
  void refreshRecordingBackups?.();
 });
 updateNetworkStatus();
-if('serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js?v=64',{updateViaCache:'none'}).then(reg=>{
+if('serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js?v=68',{updateViaCache:'none'}).then(reg=>{
  reg.addEventListener('updatefound',()=>{
   const worker=reg.installing;
   worker?.addEventListener('statechange',()=>{
@@ -2465,18 +2593,16 @@ restoreStoryView(initialStoryHistory?.storyIslandReader?.origin??initialStoryHis
 render();
 const initialCatalog=loadOnlineStories();
 void restoreStoryHistory(initialStoryHistory,initialCatalog);
-document.addEventListener('submit',async event=>{
+document.addEventListener('submit',event=>{
  if(event.target.id==='account-form'){
   event.preventDefault();
-  const form=event.target,method=form.dataset.method;
-  if(!availableAccountMethods(family.session).includes(method)){openAccount(form.dataset.mode);return;}
+  const form=event.target,{method,mode}=form.dataset;
+  if(accountBusy)return;
+  if(!availableAccountMethods(family.session,mode).includes(method)){openAccount(mode);return;}
   const field=form.elements.namedItem(method);
   let identifier=field.value;
-  if(method==='phone'||method==='email'){
-   const {normalizeAccountPhone,normalizeAccountEmail}=await import('./account-identity.js');
-   if(method==='phone')identifier=normalizeAccountPhone(identifier,{international:family.session?.internationalPhoneAuthAvailable===true});
-   if(method==='email')identifier=normalizeAccountEmail(identifier);
-  }
+  if(method==='phone')identifier=normalizeAccountPhone(identifier,{international:family.session?.internationalPhoneAuthAvailable===true});
+  if(method==='email')identifier=normalizeAccountEmail(identifier);
   if(!identifier){
    field.setCustomValidity(method==='phone'?'请输入有效的手机号。中国大陆以外号码请加区号。':'请输入有效的邮箱地址。');
    field.reportValidity();
@@ -2484,7 +2610,7 @@ document.addEventListener('submit',async event=>{
   }
   const data={[method]:identifier,password:form.elements.password.value};
   form.elements.password.value='';
-  void changeAccount(form.dataset.mode,data,form.querySelector('button'));
+  void changeAccount(mode,data,form.querySelector('[type="submit"]'));
  }
  if(['family-generate','family-story-editor'].includes(event.target.id)){event.preventDefault();void family.submit(event.target);}
 });

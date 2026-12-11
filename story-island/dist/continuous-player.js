@@ -1,18 +1,29 @@
 import {audioTextKey} from './tts.js';
 
+const silentAudio='data:audio/wav;base64,UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQIAAACAgA==';
+
+export function activateNarrationAudio(audio){
+ // Safari grants playback permission to the element used during the tap.
+ audio??=new Audio();
+ if(!audio.getAttribute('src'))audio.src=silentAudio;
+ if(audio.src===silentAudio)void audio.play().catch(()=>{});
+ return audio;
+}
+
 export function continuousTextHash(paragraphs,language){
  return audioTextKey(JSON.stringify(paragraphs.map(paragraph=>paragraph.text)),language);
 }
 
 // A single native media resource can keep playing when the browser suspends page scripts.
 export class ContinuousPlayer {
- constructor(track,{onProgress,onPause,onWaiting,onEnded,onError,playbackRate=1}){
+ constructor(track,audio,{onProgress,onPause,onWaiting,onEnded,onError,playbackRate=1}){
   this.track=track;
-  this.audio=new Audio();
+  this.audio=audio;
+  this.objectURL=track.blob?URL.createObjectURL(track.blob):null;
   this.audio.preload='auto';
   this.audio.playbackRate=playbackRate;
   this.audio.preservesPitch=true;
-  this.audio.src=new URL(`./audio/continuous/${track.file}`,location.href).href;
+  this.audio.src=this.objectURL??new URL(`./audio/continuous/${track.file}`,location.href).href;
   this.request=0;
   this.requested=false;
   const progress=()=>{
@@ -28,6 +39,7 @@ export class ContinuousPlayer {
   this.audio.onstalled=()=>{if(this.requested&&this.audio.readyState<3)this.watch();};
   this.audio.onpause=()=>{
    if(!this.requested||!this.audio.paused||this.audio.ended)return;
+   if(document.hidden)return;
    this.pause();
    onPause();
   };
@@ -78,6 +90,9 @@ export class ContinuousPlayer {
    this.onError(new Error(error.name==='NotAllowedError'?'浏览器需要点按后才能播放旁白。':'无法启动整篇旁白。'),error.name==='NotSupportedError');
   }
  }
+ resumeWhenVisible(){
+  if(this.requested&&this.audio.paused&&!this.audio.ended)void this.play();
+ }
  pause(){
   this.request++;
   this.requested=false;
@@ -90,5 +105,6 @@ export class ContinuousPlayer {
   this.audio.onpause=this.audio.onended=this.audio.onerror=null;
   this.audio.removeAttribute('src');
   this.audio.load();
+  if(this.objectURL)URL.revokeObjectURL(this.objectURL);
  }
 }

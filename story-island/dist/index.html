@@ -29,11 +29,22 @@
   <main id="main" tabindex="-1"></main>
   <footer class="app-footer"><span class="footer-brand"><img src="./icons/brand-mark.png" alt="" width="20" height="20">小声岛</span><a id="admin-link" href="./admin" hidden>故事管理</a><span>用你的声音，陪伴每一次长大。</span><button id="about-button">关于这个版本</button></footer>
  </div>
- <dialog id="account-dialog" class="info-dialog account-dialog" aria-labelledby="account-title">
-  <button type="button" class="icon-button close-dialog" data-close="account-dialog" aria-label="关闭">×</button>
-  <h2 id="account-title">小声岛账号</h2>
-  <div id="account-content"></div>
-  <p id="account-status" class="cloud-notice" role="status"></p>
+ <dialog id="account-dialog" class="account-dialog" aria-labelledby="account-title">
+  <div class="account-layout">
+   <div class="account-art" aria-hidden="true">
+    <img src="./covers/whale.webp" alt="" width="600" height="600">
+   </div>
+   <section class="account-panel">
+    <button type="button" class="icon-button close-dialog" data-close="account-dialog" aria-label="关闭" autofocus>×</button>
+    <header class="account-heading">
+     <img src="./icons/brand-mark.png" alt="小声岛" width="40" height="40">
+     <h2 id="account-title">小声岛账号</h2>
+     <p id="account-description"></p>
+    </header>
+    <div id="account-content"></div>
+    <p id="account-status" role="status" aria-live="polite"></p>
+   </section>
+  </div>
  </dialog>
  <dialog id="detail-dialog" class="detail-dialog" aria-labelledby="detail-title"></dialog>
  <dialog id="info-dialog" class="info-dialog"></dialog>

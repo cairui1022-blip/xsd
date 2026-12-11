@@ -1,4 +1,4 @@
-const CACHE='story-island-app-v64';
+const CACHE='story-island-app-v68';
 const MODEL_CACHE='story-island-model-v2',MODEL_REVISION='vosk-cn-0.22-browser-v2';
 const TTS_CACHE='story-island-qwen-audio-v1';
 const STORY_AUDIO_CACHE='story-island-narration-v1';

@@ -91,7 +91,7 @@ export class OfflineSpeech {
  }
  async ensureWorker(){
   if(!navigator.serviceWorker)throw new Error('此环境无法启用离线模型，请使用支持 Service Worker 的新版浏览器。');
-  await deadline(navigator.serviceWorker.register('./sw.js?v=64',{updateViaCache:'none'}),10000,'离线组件暂未响应，请刷新后重试。');
+  await deadline(navigator.serviceWorker.register('./sw.js?v=68',{updateViaCache:'none'}),10000,'离线组件暂未响应，请刷新后重试。');
   await deadline(navigator.serviceWorker.ready,15000,'离线组件初始化超时，请刷新页面后重试。');
   const ping=controller=>new Promise(resolve=>{if(!controller){resolve(false);return;}const channel=new MessageChannel();const timer=setTimeout(()=>{channel.port1.close();resolve(false);},1200);channel.port1.onmessage=e=>{clearTimeout(timer);channel.port1.close();resolve(e.data?.modelVersion===MODEL_REVISION);};controller.postMessage({type:'MODEL_CAPABILITIES'},[channel.port2]);});
   for(let i=0;i<4;i++){if(await ping(navigator.serviceWorker.controller))return;await new Promise(resolve=>{const done=()=>{clearTimeout(t);navigator.serviceWorker.removeEventListener('controllerchange',done);resolve();};const t=setTimeout(done,600);navigator.serviceWorker.addEventListener('controllerchange',done,{once:true});});}

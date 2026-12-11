@@ -44,23 +44,38 @@ export function serviceURL(value){
 }
 
 export async function storyWAV(parts,getAudio){
+ const {blob}=await storyAudioTrack(parts,getAudio);
+ return blob;
+}
+
+export async function storyAudioTrack(parts,getAudio,{keepPrefix=false}={}){
  const Context=window.OfflineAudioContext||window.webkitOfflineAudioContext;
- if(!Context)throw new Error('此浏览器无法导出 WAV 旁白。');
+ if(!Context)throw new Error('此浏览器无法处理 WAV 旁白。');
  const sampleRate=24000,context=new Context(1,1,sampleRate);
- const chunks=[];
- let dataSize=0;
+ const chunks=[],starts=[];
+ let dataSize=0,error;
  for(const [index,part] of parts.entries()){
-  const clip=await getAudio(part,index);
-  const decoded=await context.decodeAudioData(await clip.arrayBuffer());
+  let decoded;
+  try{
+   const clip=await getAudio(part,index);
+   decoded=await deadline(clip.arrayBuffer().then(bytes=>context.decodeAudioData(bytes)),8000,'旁白解码超时。').catch(cause=>{
+    throw new Error('设备未能解码这段旁白。',{cause});
+   });
+  }catch(cause){
+   if(!keepPrefix||!starts.length||cause.name==='AbortError')throw cause;
+   error=cause;
+   break;
+  }
+  if(index>0){
+   const pause=new ArrayBuffer((parts[index-1].language!==part.language?0.44:0.32)*sampleRate*2);
+   chunks.push(pause);
+   dataSize+=pause.byteLength;
+  }
+  starts.push(Math.round(dataSize/(2*sampleRate)*1000));
   const samples=decoded.getChannelData(0),bytes=new DataView(new ArrayBuffer(samples.length*2));
   for(let i=0;i<samples.length;i++)bytes.setInt16(i*2,Math.max(-32768,Math.min(32767,samples[i]*32768)),true);
   chunks.push(bytes.buffer);
   dataSize+=bytes.byteLength;
-  if(index+1<parts.length){
-   const pause=new ArrayBuffer((parts[index+1].language!==part.language?0.44:0.32)*sampleRate*2);
-   chunks.push(pause);
-   dataSize+=pause.byteLength;
-  }
  }
  const header=new DataView(new ArrayBuffer(44));
  const label=(offset,text)=>[...text].forEach((char,i)=>header.setUint8(offset+i,char.charCodeAt(0)));
@@ -70,7 +85,7 @@ export async function storyWAV(parts,getAudio){
  header.setUint32(24,sampleRate,true);header.setUint32(28,sampleRate*2,true);
  header.setUint16(32,2,true);header.setUint16(34,16,true);
  label(36,'data');header.setUint32(40,dataSize,true);
- return new Blob([header.buffer,...chunks],{type:'audio/wav'});
+ return {blob:new Blob([header.buffer,...chunks],{type:'audio/wav'}),starts,error};
 }
 
 async function request(url,options={},signal,{timeout=240000,asset=false,label='Qwen 音频'}={}){
@@ -337,50 +352,7 @@ export class StoryNarrator {
   return audio;
  }
 
- setRate(speed=1){
-  const rate=Math.max(0.75,Math.min(1.5,Number(speed)||1));
-  if(this.activeSource?.playbackRate)this.activeSource.playbackRate.value=rate;
- }
 
- async play(blob,context,signal,speed=1){
-  ensureActive(signal);
-  const buffer=await deadline(blob.arrayBuffer().then(bytes=>context.decodeAudioData(bytes)),8000,'旁白解码超时。').catch(error=>{
-   ensureActive(signal);
-   throw new Error('设备未能解码这段旁白，可重试。',{cause:error});
-  });
-  ensureActive(signal);
-  return new Promise((resolve,reject)=>{
-   const source=context.createBufferSource();
-   source.buffer=buffer;
-   const rate=Math.max(0.75,Math.min(1.5,Number(speed)||1));
-   if(source.playbackRate)source.playbackRate.value=rate;
-   source.connect(context.destination);
-   this.activeSource=source;
-   let done=false,timer;
-   const finish=error=>{
-    if(done)return;
-    done=true;
-    clearTimeout(timer);
-    if(this.activeSource===source)this.activeSource=null;
-    signal?.removeEventListener('abort',abort);
-    source.onended=null;
-    source.disconnect();
-    error?reject(error):resolve();
-   };
-   const abort=()=>{source.onended=null;try{source.stop();}catch{}finish(abortError());};
-   source.onended=()=>finish();
-   signal?.addEventListener('abort',abort,{once:true});
-   if(signal?.aborted){abort();return;}
-   try{
-    source.start();
-    timer=setTimeout(()=>{
-     source.onended=null;
-     try{source.stop();}catch{}
-     finish(new Error('段落播放超时。'));
-    },(buffer.duration/Math.max(0.5,source.playbackRate?.value||1)+8)*1000);
-   }catch(error){finish(error);}
-  });
- }
 }
 
 export {StoryNarrator as QwenNarrator};

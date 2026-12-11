@@ -37,10 +37,11 @@ export async function recordingStore(action,value){
   return recordingTransaction(action,{...fields,audioBytes:await blob.arrayBuffer(),audioType:blob.type});
  }
 }
+export const PREFS_KEY='story-island-prefs';
 export function loadPrefs(){
  const defaults={ttsProvider:'pack',qwenServiceURL:'',storyModes:{},favorites:[],downloads:[],finished:[],progress:{},volume:0.45,musicVolume:0.7,playbackRate:1,afterStoryMode:'stop',defaultFollowMode:'ask',fontSize:22,dark:false};
  try{
-  const stored=JSON.parse(localStorage.getItem('story-island-prefs')||'{}');
+  const stored=JSON.parse(localStorage.getItem(PREFS_KEY)||'{}');
   const modes={...stored.storyModes};
   const last=stored.lastReading;
   if(last?.id&&['zh','en','dual'].includes(last.mode)&&!Object.hasOwn(modes,last.id)){
@@ -54,7 +55,7 @@ export function loadPrefs(){
   return {...defaults,...prefs,storyModes:modes};
  }catch{return defaults;}
 }
-export function savePrefs(prefs){localStorage.setItem('story-island-prefs',JSON.stringify(prefs));}
+export function savePrefs(prefs){localStorage.setItem(PREFS_KEY,JSON.stringify(prefs));}
 export async function localStore(name,action,value){if(!['creations','series','rituals'].includes(name))throw new Error('Unknown local store');const db=await openDB();return new Promise((resolve,reject)=>{const tx=db.transaction(name,action==='list'||action==='get'?'readonly':'readwrite'),s=tx.objectStore(name);const r=action==='list'?s.getAll():action==='get'?s.get(value):s.put(value);tx.oncomplete=()=>{resolve(r.result);db.close();};tx.onerror=()=>{reject(tx.error);db.close();};tx.onabort=()=>{reject(tx.error||new Error('本机保存未完成，请重试。'));db.close();};});}
 export async function progressOutbox(action,value){
  const db=await openDB();

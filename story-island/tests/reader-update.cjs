@@ -115,6 +115,25 @@ async function beginFollow(page,choice='read'){
  await page.locator(`[data-begin-follow="${choice}"]`).click();
 }
 
+async function observeBackgroundNarration(page){
+ await page.addInitScript(()=>{
+  const play=HTMLMediaElement.prototype.play;
+  HTMLMediaElement.prototype.play=function(){
+   if(this.src.startsWith('blob:')||this.src.includes('/audio/continuous/'))window.testNarration=this;
+   return play.call(this);
+  };
+  let background=false;
+  Object.defineProperties(document,{
+   hidden:{get:()=>background},
+   visibilityState:{get:()=>background?'hidden':'visible'},
+  });
+  window.setNarrationBackground=hidden=>{
+   background=hidden;
+   document.dispatchEvent(new Event('visibilitychange'));
+  };
+ });
+}
+
 test('a single story saves its text separately, retries only missing audio and plays offline',async t=>{
  const {base,page,context,requests,failed,files}=await fixture(t);
  await page.addInitScript(()=>{
@@ -151,7 +170,7 @@ test('a single story saves its text separately, retries only missing audio and p
  await detail(page,'fox');
  await page.locator('#detail-dialog [data-read="fox"]').click();
  await page.locator('#listen-button').click();
- await page.waitForFunction(()=>document.querySelector('#voice-status').textContent.includes('Qwen · 中文朗读中'));
+ await page.waitForFunction(()=>document.querySelector('#voice-status')?.textContent.includes('Qwen · 中文朗读中'));
  await page.waitForFunction(()=>window.musicStarted===true);
  assert.deepEqual(requests,before);
  assert.equal(await page.locator('#reader').evaluate(el=>el.scrollWidth>el.clientWidth),false);
@@ -246,7 +265,7 @@ test('story detail offers a retry for a failed audio check and reports saved tex
  await page.locator('[data-download="fox"]').click();
  await page.waitForFunction(()=>document.querySelector('#toast').textContent.includes('正文已保存'));
  await context.setOffline(true);
- await audio.filter({hasText:'正文可离线 · 所选旁白未保存'}).waitFor();
+ await audio.filter({hasText:'正文可离线 · 待补齐 Qwen 旁白'}).waitFor();
  assert.equal(await audio.isEnabled(),false);
 });
 
@@ -275,7 +294,7 @@ test('a previously downloaded Ryan track needs a fresh English download',async t
  },{oldConfig,oldClips,wave:[...bytes]});
  const download=page.locator('[data-download-audio="fox"]');
  await context.setOffline(true);
- await download.filter({hasText:'正文可离线 · 所选旁白未保存'}).waitFor();
+ await download.filter({hasText:'正文可离线 · 待补齐 Qwen 旁白'}).waitFor();
  await context.setOffline(false);
  await download.filter({hasText:'保存到本机 · 英文'}).click();
  await download.filter({hasText:'英文已保存到本机'}).waitFor();
@@ -296,7 +315,7 @@ test('upgrade preserves old audio and music plays during narration and consented
    return stop.apply(this,args);
   };
   AudioParam.prototype.setTargetAtTime=function(...args){
-   if(args[2]===.14)events.push(args[0]===.11?'duck':'normal');
+   if(args[2]===.14)events.push(Math.abs(args[0]-.11*.7)<1e-6?'duck':'normal');
    return target.apply(this,args);
   };
  });
@@ -325,7 +344,7 @@ test('upgrade preserves old audio and music plays during narration and consented
  assert.equal(await music.getAttribute('aria-pressed'),'true');
  assert.equal(await page.locator('#reader-music-track').count(),0);
  await page.locator('#listen-button').click();
- await page.waitForFunction(()=>musicEvents.includes('duck')&&document.querySelector('#voice-status').textContent.includes('朗读中'));
+ await page.waitForFunction(()=>musicEvents.includes('duck')&&document.querySelector('#voice-status')?.textContent.includes('朗读中'));
  await page.locator('#listen-button').click();
  await beginFollow(page,'record');
  await page.locator('#follow-button.recording').waitFor();
@@ -374,7 +393,7 @@ test('philosophy stories use real Vivian narration online and offline',async t=>
  await detail(page,id);
  await page.locator('[data-detail-mode="en"]').click();
  await page.locator('[data-listen-pack="'+id+'"]').click();
- await page.waitForFunction(()=>document.querySelector('#voice-status').textContent.includes('Qwen · 英文朗读中'));
+ await page.waitForFunction(()=>document.querySelector('#voice-status')?.textContent.includes('Qwen · 英文朗读中'));
  assert.equal(storyRequests.length,3);
  await page.locator('#reader-close').click();
  await context.setOffline(false);
@@ -382,7 +401,7 @@ test('philosophy stories use real Vivian narration online and offline',async t=>
  await page.locator('[data-detail-mode="zh"]').click();
  await page.locator('#detail-dialog [data-read="'+id+'"]').click();
  await page.locator('#listen-button').click();
- await page.waitForFunction(()=>document.querySelector('#voice-status').textContent.includes('Qwen · 中文朗读中'));
+ await page.waitForFunction(()=>document.querySelector('#voice-status')?.textContent.includes('Qwen · 中文朗读中'));
 });
 
 test('the reader toolbar stays centered, legible and clear of notices',async t=>{
@@ -507,6 +526,9 @@ test('phone registration and login use the same session as username login when e
  await page.getByRole('button',{name:'注册 / 登录',exact:true}).click();
  const dialog=page.locator('#account-dialog');
  assert.equal(await dialog.getByRole('button',{name:'手机号',exact:true}).count(),0);
+ await dialog.getByRole('button',{name:'没有账号？注册'}).click();
+ assert.equal(await dialog.locator('#account-form').count(),0);
+ await dialog.getByRole('button',{name:'已有账号？登录'}).click();
  await dialog.getByLabel('用户名').fill('existing-user');
  await dialog.getByLabel('密码').fill('test-story-password');
  await dialog.getByRole('button',{name:'登录',exact:true}).click();
@@ -524,6 +546,7 @@ test('phone registration and login use the same session as username login when e
  assert.equal(await phone.getAttribute('inputmode'),'tel');
  await phone.fill('+86 13900000000');
  await dialog.getByRole('button',{name:'没有账号？注册'}).click();
+ assert.equal(await dialog.locator('[data-account-method="username"]').count(),0);
  assert.equal(await phone.getAttribute('autocomplete'),'tel-national');
  assert.equal(await phone.inputValue(),'+86 13900000000');
  await phone.fill('12345');
@@ -628,9 +651,15 @@ test('registers and signs in with international phone and email through the exis
  assert.equal(await dialog.getByRole('button',{name:'用户名',exact:true}).count(),1);
  await dialog.getByRole('button',{name:'没有账号？注册'}).click();
  const email=dialog.getByLabel('邮箱',{exact:true});
+ assert.equal(await dialog.locator('[data-account-method="username"]').count(),0);
  assert.equal(await email.getAttribute('type'),'email');
  await email.fill('Parent+Family@Example.COM');
  await dialog.getByLabel('密码').fill(password);
+ const passwordField=dialog.getByLabel('密码',{exact:true});
+ await dialog.getByRole('button',{name:'显示',exact:true}).click();
+ assert.equal(await passwordField.getAttribute('type'),'text');
+ await dialog.getByRole('button',{name:'隐藏',exact:true}).click();
+ assert.equal(await passwordField.getAttribute('type'),'password');
  await dialog.getByRole('button',{name:'注册并登录'}).click();
  await dialog.waitFor({state:'hidden'});
  await logout('parent-2');
@@ -693,6 +722,7 @@ test('saving a creation generates Vivian clips and exports a full WAV offline',{
  const spoken=[];
  const routes=new Map();
  const {base,page,context,config,bytes}=await fixture(t,undefined,routes);
+ await observeBackgroundNarration(page);
  routes.set('/health',(_req,res)=>res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({...config,status:'ready'})));
  routes.set('/v1/audio/speech',async(req,res)=>{
   let body='';for await(const chunk of req)body+=chunk;
@@ -717,6 +747,9 @@ test('saving a creation generates Vivian clips and exports a full WAV offline',{
  await page.reload();
  await page.locator('#listen-button').click();
  await page.locator('#voice-status').filter({hasText:'朗读中'}).waitFor();
+ await page.evaluate(()=>setNarrationBackground(true));
+ await page.waitForFunction(()=>window.testNarration?.src.startsWith('blob:')&&testNarration.currentTime>2.35);
+ await page.evaluate(()=>setNarrationBackground(false));
  await page.locator('#listen-button').click();
  await page.locator('#reader-more').click();
  const download=page.waitForEvent('download');
@@ -760,15 +793,12 @@ test('discovery filters stay on the discovery page and manual reading resumes in
 
 test('one action saves both languages and the regular listen button plays all saved clips offline',async t=>{
  const {base,page,context,requests,files}=await fixture(t);
+ await observeBackgroundNarration(page);
  await page.addInitScript(()=>{
-  window.voiceClips=0;
-  const start=AudioBufferSourceNode.prototype.start;
-  AudioBufferSourceNode.prototype.start=function(...args){
-   if(this.buffer?.duration===2&&!this.loop){
-    window.voiceClips++;
-    this.playbackRate.value=8;
-   }
-   return start.apply(this,args);
+  const play=HTMLMediaElement.prototype.play;
+  HTMLMediaElement.prototype.play=function(){
+   if(this.src.startsWith('blob:'))this.playbackRate=8;
+   return play.call(this);
   };
  });
  await page.goto(base);
@@ -791,11 +821,14 @@ test('one action saves both languages and the regular listen button plays all sa
  assert.equal(await page.locator('[data-detail-mode="dual"]').getAttribute('aria-pressed'),'true');
  await page.locator('#detail-dialog [data-read="fox"]').click();
  await page.locator('#listen-button').click();
- await page.waitForFunction(()=>window.voiceClips===10&&!document.querySelector('#listen-button').classList.contains('is-active'));
+ const duration=await page.waitForFunction(()=>window.testNarration?.duration||false);
+ assert.equal(await duration.jsonValue(),23.96);
+ await page.locator('#voice-status').filter({hasText:'故事播完了'}).waitFor();
+ assert.equal(await page.locator('.story-paragraph.current').getAttribute('data-paragraph'),'4');
  assert.deepEqual(requests,[...files.fox.zh,...files.fox.en]);
 });
 
-test('the offline reader selects a downloaded language without replacing the saved preference',async t=>{
+test('listening from offline detail selects a downloaded language without replacing the saved preference',async t=>{
  const {base,page,context,requests,files}=await fixture(t);
  await page.goto(base);
  await page.waitForFunction(()=>Boolean(navigator.serviceWorker.controller));
@@ -813,10 +846,11 @@ test('the offline reader selects a downloaded language without replacing the sav
  await page.locator('[data-library="downloads"]').click();
  await page.waitForFunction(()=>document.querySelector('[data-offline-story="fox"]')?.textContent==='英文可离线听');
  await detail(page,'fox');
- await page.locator('#detail-dialog [data-read="fox"]').click();
+ assert.equal(await page.locator('#detail-dialog').getAttribute('data-mode'),'zh');
+ await page.locator('[data-listen-pack="fox"][title="可离线播放英文旁白"]').waitFor();
+ await page.locator('[data-listen-pack="fox"]').click();
  assert.equal(await page.locator('[data-reading-mode="en"]').getAttribute('aria-pressed'),'true');
- await page.locator('#listen-button').click();
- await page.waitForFunction(()=>document.querySelector('#voice-status').textContent.includes('英文朗读中'));
+ await page.waitForFunction(()=>document.querySelector('#voice-status')?.textContent.includes('英文朗读中'));
  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('story-island-prefs')).storyModes.fox),'zh');
  assert.deepEqual(requests,files.fox.en);
 });
@@ -849,7 +883,15 @@ test('printing a bilingual story from detail leaves reading history alone',async
 test('bilingual text stays readable and follows the reading size on narrow screens',async t=>{
  const {base,page}=await fixture(t,{viewport:{width:320,height:660},isMobile:true,hasTouch:true,serviceWorkers:'block'});
  await page.goto(base);
+ await page.locator('#topbar-dark').click();
+ const card=page.locator('.story-card').first();
+ assert.equal(await card.evaluate(node=>getComputedStyle(node).backgroundColor),'rgba(0, 0, 0, 0)');
+ assert.equal(await card.locator('h3').evaluate(node=>getComputedStyle(node).marginInlineStart),'5px');
  await detail(page,'whale');
+ const detailSize=()=>page.locator('#detail-dialog .detail-copy > p').evaluateAll(nodes=>nodes.map(node=>getComputedStyle(node).fontSize));
+ assert.deepEqual(await detailSize(),['16px']);
+ await page.locator('[data-detail-mode="en"]').click();
+ assert.deepEqual(await detailSize(),['16px']);
  await page.locator('[data-detail-mode="dual"]').click();
  assert.equal(await page.locator('.detail-parallel-description').evaluate(node=>getComputedStyle(node).fontSize),'16px');
  await page.locator('#detail-dialog [data-read="whale"]').click();
@@ -862,6 +904,11 @@ test('bilingual text stays readable and follows the reading size on narrow scree
   assert.equal(await page.locator('#reader').evaluate(node=>node.scrollWidth<=node.clientWidth),true);
   const alignments=await page.locator('#reader h1, #reader .parallel-title').evaluateAll(nodes=>nodes.map(node=>getComputedStyle(node).textAlign));
   assert.deepEqual(alignments,['center','center']);
+ }
+ for(const mode of ['en','zh','dual']){
+  await page.locator(`[data-reading-mode="${mode}"]`).click();
+  await page.locator(`#reader[data-reader-mode="${mode}"]`).waitFor();
+  assert.deepEqual(await sizes(),mode==='dual'?['24px','24px']:['24px']);
  }
 });
 
@@ -894,7 +941,7 @@ test('a second story can start from its detail while an outdated audio manifest 
  await page.goto(base);
  await detail(page,'fox');
  await page.locator('#detail-dialog [data-listen-pack="fox"]').click();
- await page.waitForFunction(()=>document.querySelector('#voice-status').textContent.includes('Qwen · 中文朗读中'));
+ await page.waitForFunction(()=>document.querySelector('#voice-status')?.textContent.includes('Qwen · 中文朗读中'));
  await page.locator('#reader-close').click();
  await page.locator('#reader').waitFor({state:'hidden'});
 
@@ -918,17 +965,17 @@ test('a second story can start from its detail while an outdated audio manifest 
  await page.locator('#detail-dialog [data-listen-pack="whale"]').click({timeout:3500});
  await page.getByText('正在查找故事旁白…',{exact:true}).waitFor({timeout:3500});
  release();
- await page.waitForFunction(()=>document.querySelector('#voice-status').textContent.includes('Qwen · 中文朗读中'));
+ await page.waitForFunction(()=>document.querySelector('#voice-status')?.textContent.includes('Qwen · 中文朗读中'));
  assert.ok(requests.includes(nextFiles[0]));
 });
 
 test('listening resumes at the same paragraph after changing language or returning to the page',async t=>{
  const {base,page}=await fixture(t,{viewport:{width:390,height:844},isMobile:true,hasTouch:true});
  await page.addInitScript(()=>{
-  const start=AudioBufferSourceNode.prototype.start;
-  AudioBufferSourceNode.prototype.start=function(...args){
-   if(window.fastNarration&&this.buffer?.duration===2&&!this.loop)this.playbackRate.value=8;
-   return start.apply(this,args);
+  const play=HTMLMediaElement.prototype.play;
+  HTMLMediaElement.prototype.play=function(){
+   if(window.fastNarration&&this.src.startsWith('blob:'))this.playbackRate=8;
+   return play.call(this);
   };
  });
  await page.goto(base);
@@ -936,9 +983,9 @@ test('listening resumes at the same paragraph after changing language or returni
  await page.locator('#detail-dialog [data-read="fox"]').click();
  await page.locator('#next-paragraph').click();
  await page.locator('#listen-button').click();
- await page.waitForFunction(()=>document.querySelector('#voice-status').textContent.includes('中文朗读中'));
+ await page.waitForFunction(()=>document.querySelector('#voice-status')?.textContent.includes('中文朗读中'));
  await page.locator('[data-reading-mode="en"]').click();
- await page.waitForFunction(()=>document.querySelector('#voice-status').textContent.includes('英文朗读中'));
+ await page.waitForFunction(()=>document.querySelector('#voice-status')?.textContent.includes('英文朗读中'));
  assert.equal(await page.locator('.story-paragraph.current').getAttribute('data-paragraph'),'1');
  await page.evaluate(()=>{
   dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
@@ -947,7 +994,7 @@ test('listening resumes at the same paragraph after changing language or returni
  });
  assert.equal(await page.locator('#listen-button').innerText(),'继续播放');
  await page.locator('#listen-button').click();
- await page.waitForFunction(()=>document.querySelector('#voice-status').textContent.includes('故事播完了'));
+ await page.waitForFunction(()=>document.querySelector('#voice-status')?.textContent.includes('故事播完了'));
  assert.equal(await page.locator('#finish-story').evaluate(button=>{
   const bounds=button.getBoundingClientRect();
   return document.activeElement===button&&bounds.top>=0&&bounds.bottom<=document.querySelector('.reader-controls').getBoundingClientRect().top;
@@ -1001,11 +1048,11 @@ test('reconnecting refreshes the open story detail and reader without reopening 
  await page.reload();
  await detail(page,'fox');
  const download=page.locator('#detail-dialog [data-download-audio="fox"]');
- await download.filter({hasText:'正文可离线 · 所选旁白未保存'}).waitFor();
+ await download.filter({hasText:'正文可离线 · 待补齐 Qwen 旁白'}).waitFor();
  await context.setOffline(false);
  await download.filter({hasText:'保存到本机'}).waitFor();
  await context.setOffline(true);
- await download.filter({hasText:'正文可离线 · 所选旁白未保存'}).waitFor();
+ await download.filter({hasText:'正文可离线 · 待补齐 Qwen 旁白'}).waitFor();
  await page.locator('#detail-dialog [data-read="fox"]').click();
  await page.locator('#next-paragraph').click();
  await page.locator('#listen-button').click();
@@ -1013,7 +1060,7 @@ test('reconnecting refreshes the open story detail and reader without reopening 
  await context.setOffline(false);
  assert.equal(await page.locator('.story-paragraph.current').getAttribute('data-paragraph'),'1');
  await page.locator('#listen-button').click();
- await page.waitForFunction(()=>document.querySelector('#voice-status').textContent.includes('中文朗读中'));
+ await page.waitForFunction(()=>document.querySelector('#voice-status')?.textContent.includes('中文朗读中'));
 });
 
 test('browser Back closes the reader before leaving the filtered bookshelf',async t=>{
@@ -1104,7 +1151,7 @@ test('a downloaded story stays in the offline bookshelf after the online catalog
  await context.setOffline(true);
  await detail(page,downloaded.id);
  await page.locator('#detail-dialog [data-listen-pack]').click();
- await page.waitForFunction(()=>document.querySelector('#voice-status').textContent.includes('中文朗读中'));
+ await page.waitForFunction(()=>document.querySelector('#voice-status')?.textContent.includes('中文朗读中'));
  assert.equal(await page.locator('#reader h1').innerText(),downloaded.title);
 });
 
@@ -1221,7 +1268,7 @@ for(const legacy of [false,true]){
   await detail(page,'fox');
   assert.equal(await page.locator('#detail-title').innerText(),original.title);
   await page.locator('#detail-dialog [data-listen-pack]').click();
-  await page.waitForFunction(()=>document.querySelector('#voice-status').textContent.includes('中文朗读中'));
+  await page.waitForFunction(()=>document.querySelector('#voice-status')?.textContent.includes('中文朗读中'));
   assert.deepEqual(requests,before);
  });
 }
@@ -1232,15 +1279,15 @@ test('retry resumes with the first unheard paragraph after the connection recove
  await detail(page,'fox');
  failed.add(files.fox.zh[2]);
  await page.locator('#detail-dialog [data-listen-pack]').click();
- await page.waitForFunction(()=>document.querySelector('#voice-status').textContent.includes('第 3 段继续播放'));
+ await page.waitForFunction(()=>document.querySelector('#voice-status')?.textContent.includes('第 3 段继续播放'));
  assert.equal(await page.locator('.story-paragraph.current').getAttribute('data-paragraph'),'1');
  assert.equal(await page.locator('#use-device-voice').count(),0);
  failed.clear();
  await context.setOffline(true);
  await context.setOffline(false);
- await page.waitForFunction(()=>document.querySelector('#voice-status').textContent.includes('网络已恢复'));
+ await page.waitForFunction(()=>document.querySelector('#voice-status')?.textContent.includes('网络已恢复'));
  await page.getByRole('button',{name:/从第 3 段继续/}).click();
- await page.waitForFunction(()=>document.querySelector('#voice-status').textContent.includes('中文朗读中'));
+ await page.waitForFunction(()=>document.querySelector('#voice-status')?.textContent.includes('中文朗读中'));
  assert.equal(await page.locator('.story-paragraph.current').getAttribute('data-paragraph'),'2');
 });
 
@@ -1251,10 +1298,10 @@ test('bilingual retry resumes with the unheard language within a paragraph',asyn
  await page.locator('[data-detail-mode="dual"]').click();
  failed.add(files.fox.en[0]);
  await page.locator('#detail-dialog [data-listen-pack]').click();
- await page.waitForFunction(()=>document.querySelector('#voice-status').textContent.includes('第 1 段继续播放'));
+ await page.waitForFunction(()=>document.querySelector('#voice-status')?.textContent.includes('第 1 段继续播放'));
  failed.clear();
  await page.getByRole('button',{name:/从第 1 段继续/}).click();
- await page.waitForFunction(()=>document.querySelector('#voice-status').textContent.includes('朗读中'));
+ await page.waitForFunction(()=>document.querySelector('#voice-status')?.textContent.includes('朗读中'));
  assert.match(await page.locator('#voice-status').innerText(),/英文朗读中/);
  assert.equal(await page.locator('.story-paragraph.current').getAttribute('data-paragraph'),'0');
 });
@@ -1274,7 +1321,7 @@ test('a failed pre-recorded clip never falls back to device narration',async t=>
  await detail(page,'fox');
  failed.add(files.fox.zh[2]);
  await page.locator('#detail-dialog [data-listen-pack]').click();
- await page.waitForFunction(()=>document.querySelector('#voice-status').textContent.includes('第 3 段继续播放'));
+ await page.waitForFunction(()=>document.querySelector('#voice-status')?.textContent.includes('第 3 段继续播放'));
  assert.equal(await page.getByRole('button',{name:'用设备朗读',exact:true}).count(),0);
  assert.deepEqual(await page.evaluate(()=>window.spokenParagraphs),[]);
 });
@@ -1317,7 +1364,7 @@ test('upgrading with a new model configuration preserves legacy downloaded voice
  await page.waitForFunction(()=>document.querySelector('[data-offline-story="fox"]')?.textContent==='中文可离线听');
  await detail(page,'fox');
  await page.locator('#detail-dialog [data-listen-pack]').click();
- await page.waitForFunction(()=>document.querySelector('#voice-status').textContent.includes('中文朗读中'));
+ await page.waitForFunction(()=>document.querySelector('#voice-status')?.textContent.includes('中文朗读中'));
  assert.deepEqual(requests,[]);
 });
 
@@ -1351,7 +1398,7 @@ test('reconnecting refreshes the published model and plays the revised story in 
  await detail(page,'fox');
  await listen.waitFor();
  await listen.click();
- await page.waitForFunction(()=>document.querySelector('#voice-status').textContent.includes('中文朗读中'));
+ await page.waitForFunction(()=>document.querySelector('#voice-status')?.textContent.includes('中文朗读中'));
  assert.equal(await page.locator('#reader h1').innerText(),updated.title);
  assert.equal(requests[0],revisedFiles[0]);
 });
@@ -1374,7 +1421,7 @@ test('a failed online refresh preserves the last working model and manifest',asy
  await check;
  await detail(page,'fox');
  await listen.click();
- await page.waitForFunction(()=>document.querySelector('#voice-status').textContent.includes('中文朗读中'));
+ await page.waitForFunction(()=>document.querySelector('#voice-status')?.textContent.includes('中文朗读中'));
  assert.equal(requests[0],files.fox.zh[0]);
 });
 
@@ -1389,10 +1436,11 @@ test('compressed Qwen downloads fall back per clip and play both formats offline
   return name;
  });
  failed.add(mobile[1]);
+ await observeBackgroundNarration(page);
  await page.addInitScript(()=>{
-  const decode=AudioContext.prototype.decodeAudioData;
+  const decode=OfflineAudioContext.prototype.decodeAudioData;
   window.decodedNarration=[];
-  AudioContext.prototype.decodeAudioData=async function(bytes){
+  OfflineAudioContext.prototype.decodeAudioData=async function(bytes){
    const type=new TextDecoder().decode(bytes.slice(0,4));
    const buffer=await decode.call(this,bytes);
    window.decodedNarration.push(type==='RIFF'?'wav':'mp3');
@@ -1414,6 +1462,14 @@ test('compressed Qwen downloads fall back per clip and play both formats offline
  await page.locator('#detail-dialog [data-listen-pack]').click();
  await page.waitForFunction(()=>window.decodedNarration.length>=2);
  assert.deepEqual(await page.evaluate(()=>window.decodedNarration.slice(0,2)),['mp3','wav']);
+ await page.locator('#listen-button.is-active').waitFor();
+ await page.evaluate(()=>setNarrationBackground(true));
+ await page.waitForFunction(()=>window.testNarration?.src.startsWith('blob:')&&testNarration.currentTime>2.6&&
+  document.querySelector('.story-paragraph.current')?.dataset.paragraph==='1');
+ await page.evaluate(()=>setNarrationBackground(false));
+ await page.locator('#reader-more').click();
+ await page.locator('#reader-speed').selectOption('1.15');
+ assert.equal(await page.evaluate(()=>window.testNarration.playbackRate),1.15);
  assert.deepEqual(requests,fetched);
  await page.locator('#reader-close').click();
  await page.locator('#reader').waitFor({state:'hidden'});
@@ -2223,7 +2279,7 @@ test('an installed reader reopens saved stories when the origin fails or stops r
   await page.waitForFunction(()=>document.querySelector('[data-offline-story="fox"]')?.textContent==='中文可离线听');
   await detail(page,'fox');
   await page.locator('#detail-dialog [data-listen-pack]').click();
-  await page.waitForFunction(()=>document.querySelector('#voice-status').textContent.includes('中文朗读中'));
+  await page.waitForFunction(()=>document.querySelector('#voice-status')?.textContent.includes('中文朗读中'));
   await page.locator('#reader-close').click();
   await page.locator('#reader').waitFor({state:'hidden'});
  }
@@ -2268,10 +2324,49 @@ test('an unavailable sound effect leaves narration running without an uncaught a
  });
  await detail(page,'fox');
  await page.locator('#detail-dialog [data-listen-pack]').click();
- await page.waitForFunction(()=>window.failedCue&&document.querySelector('#voice-status').textContent.includes('中文朗读中'));
+ await page.waitForFunction(()=>window.failedCue&&document.querySelector('#voice-status')?.textContent.includes('中文朗读中'));
  await page.locator('#listen-button').click();
  await page.locator('[data-cue="0"]').click();
  await page.locator('[data-cue="0"].played').waitFor();
+ assert.deepEqual(errors,[]);
+});
+
+test('mobile story cues play without a recording output and use the playback audio session',async t=>{
+ const {base,page}=await fixture(t,{viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+ const errors=[];
+ page.on('pageerror',error=>errors.push(error.message));
+ await page.addInitScript(()=>{
+  Object.defineProperty(navigator,'audioSession',{value:{type:'auto'}});
+  let recordingOutputs=0;
+  AudioContext.prototype.createMediaStreamDestination=function(){
+   recordingOutputs++;
+   throw new DOMException('Recording output is unavailable','NotSupportedError');
+  };
+  const start=AudioScheduledSourceNode.prototype.start;
+  window.readerAudio=()=>({recordingOutputs,session:navigator.audioSession.type});
+  window.audibleCues=0;
+  AudioScheduledSourceNode.prototype.start=function(...args){
+   if(this instanceof OscillatorNode&&this.context instanceof AudioContext&&this.context.state==='running'&&navigator.audioSession.type==='playback'){
+    window.audibleCues++;
+   }
+   return start.apply(this,args);
+  };
+ });
+ await page.goto(base);
+ await detail(page,'fox');
+ await page.locator('#detail-dialog [data-read="fox"]').click();
+ await page.locator('#reader-more').click();
+ await page.locator('#reader-music').click();
+ await page.locator('#reader-more').click();
+ await page.locator('[data-cue="0"]').tap();
+ await page.waitForFunction(()=>window.audibleCues>0);
+ const count=await page.evaluate(()=>window.audibleCues);
+ await page.locator('#listen-button').tap();
+ await page.waitForFunction(previous=>window.audibleCues>previous,count);
+ assert.deepEqual(await page.evaluate(()=>window.readerAudio()),{recordingOutputs:0,session:'playback'});
+ await page.locator('#reader-close').click();
+ await page.locator('#reader').waitFor({state:'hidden'});
+ assert.equal(await page.evaluate(()=>navigator.audioSession.type),'auto');
  assert.deepEqual(errors,[]);
 });
 
@@ -2691,4 +2786,125 @@ test('a delayed shelf response preserves a recent save and deletion',{timeout:25
  await page.getByRole('button',{name:lateShared.story.title,exact:true}).waitFor();
  assert.equal(await deleteButton.count(),0);
  assert.equal(await page.locator('[data-cloud-edit="saved-recently"]').count(),1);
+});
+
+test('a slow full-track lookup keeps the first play request active in the background',async t=>{
+ const {fox}=JSON.parse(await readFile(resolve(dist,'audio/continuous/manifest.json'),'utf8'));
+ const {base,page,requests}=await fixture(t,{serviceWorkers:'block'},new Map([
+  ['/audio/continuous/manifest.json',async(_request,response)=>{
+   await new Promise(resolve=>setTimeout(resolve,1500));
+   response.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({fox}));
+  }],
+ ]));
+ await observeBackgroundNarration(page);
+ await page.goto(base);
+ await detail(page,'fox');
+ await page.locator('[data-listen-pack="fox"]').click();
+ await page.locator('#listen-button.is-active').waitFor();
+ await page.evaluate(()=>setNarrationBackground(true));
+ await page.waitForFunction(file=>window.testNarration?.src.endsWith(file)&&testNarration.currentTime>0.25,fox.modes.zh.file);
+ assert.deepEqual(requests,[]);
+
+ // Simulate the platform interrupting audio while the page is hidden.
+ const interruptedAt=await page.evaluate(()=>{
+  testNarration.pause();
+  return testNarration.currentTime;
+ });
+ assert.equal(await page.locator('#listen-button').getAttribute('aria-label'),'暂停旁白');
+ await page.evaluate(()=>setNarrationBackground(false));
+ await page.waitForFunction(time=>testNarration.currentTime>time+0.25,interruptedAt);
+
+ await page.locator('#listen-button').click();
+ await page.evaluate(()=>{
+  setNarrationBackground(true);
+  setNarrationBackground(false);
+ });
+ assert.equal(await page.evaluate(()=>testNarration.paused),true);
+ assert.match(await page.locator('#voice-status').innerText(),/旁白已暂停/);
+});
+
+test('replaying a finished story triggers its sound effects again',async t=>{
+ const {base,page}=await fixture(t);
+ await page.addInitScript(()=>{
+  const play=HTMLMediaElement.prototype.play;
+  HTMLMediaElement.prototype.play=function(){
+   if(this.src.startsWith('blob:'))this.playbackRate=4;
+   return play.call(this);
+  };
+ });
+ await page.goto(base);
+ await page.evaluate(async()=>{
+  const {Soundscape}=await import('./audio.js');
+  const play=Soundscape.prototype.play;
+  window.storyCues=[];
+  Soundscape.prototype.play=function(cue){window.storyCues.push(cue);return play.call(this,cue);};
+ });
+ await detail(page,'whale');
+ await page.locator('[data-listen-pack="whale"]').click();
+ const finished=page.locator('#voice-status').filter({hasText:'故事播完了'});
+ await finished.waitFor();
+ const cues=['ocean','bubbles','chime','ocean','sparkle'];
+ assert.deepEqual(await page.evaluate(()=>window.storyCues),cues);
+ await page.getByRole('button',{name:'重听故事'}).click();
+ await page.locator('#voice-status').filter({hasText:'朗读中'}).waitFor();
+ await finished.waitFor();
+ assert.deepEqual(await page.evaluate(()=>window.storyCues),[...cues,...cues]);
+});
+
+test('a stale tab saving a favorite preserves another tab’s offline download',async t=>{
+ const {base,page,context}=await fixture(t);
+ const stale=await context.newPage();
+ // A background tab can act before a queued storage event is delivered.
+ await stale.addInitScript(()=>window.addEventListener('storage',event=>event.stopImmediatePropagation(),true));
+ await stale.goto(base);
+ const favorite=stale.locator('.story-card [data-favorite="whale"]');
+ await favorite.waitFor();
+ await page.goto(base);
+ await page.waitForFunction(()=>Boolean(navigator.serviceWorker.controller));
+ await detail(page,'fox');
+ await page.locator('[data-download-audio="fox"]').click();
+ await page.locator('[data-download-audio="fox"]').filter({hasText:'中文已保存到本机'}).waitFor();
+ await closeDetail(page);
+ await favorite.click();
+ assert.deepEqual(await stale.evaluate(()=>{
+  const {downloads,favorites}=JSON.parse(localStorage.getItem('story-island-prefs'));
+  return {downloads,favorites};
+ }),{downloads:['fox'],favorites:['whale']});
+ await context.setOffline(true);
+ await page.goto(base+'/#library');
+ await page.locator('[data-library="downloads"]').click();
+ await page.locator('[data-offline-story="fox"]').filter({hasText:'中文可离线听'}).waitFor();
+ await detail(page,'fox');
+ await page.locator('[data-listen-pack="fox"]').click();
+ await page.locator('#voice-status').filter({hasText:'中文朗读中'}).waitFor();
+});
+
+test('browser Back closes the activity before the story detail',async t=>{
+ const {base,page}=await fixture(t);
+ await page.goto(base);
+ await detail(page,'whale');
+ const storyDialog=page.locator('#detail-dialog[open][data-story="whale"]');
+ const activity=page.locator('[data-activity="whale"]');
+ const activityDialog=page.locator('#info-dialog');
+ await activity.click();
+ await activityDialog.waitFor();
+ await page.goBack();
+ await activityDialog.waitFor({state:'hidden'});
+ await storyDialog.waitFor();
+ assert.equal(await activity.evaluate(button=>document.activeElement===button),true);
+
+ await page.goForward();
+ await activityDialog.waitFor();
+ await page.reload();
+ await activityDialog.waitFor();
+ await page.keyboard.press('Escape');
+ await activityDialog.waitFor({state:'hidden'});
+ await storyDialog.waitFor();
+
+ await activity.click();
+ await activityDialog.getByRole('button',{name:'关闭',exact:true}).click();
+ await activityDialog.waitFor({state:'hidden'});
+ await storyDialog.waitFor();
+ await page.goBack();
+ await storyDialog.waitFor({state:'hidden'});
 });

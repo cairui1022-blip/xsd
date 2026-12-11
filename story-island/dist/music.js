@@ -103,16 +103,19 @@ async function renderScore({theme,seed}){
     gain.gain.value=0;
     source.connect(gain);
     gain.connect(context.destination);
-    gain.connect(this.sounds.recordingDestination);
     source.onended=()=>{source.disconnect();gain.disconnect();};
     source.start();
     this.track={source,gain,context};
+    this.connectRecording();
     this.setLevel();
    }catch(error){
     if(request!==this.request)return;
     this.stop();
     throw error;
    }
+  }
+  connectRecording(){
+   if(this.sounds.recordingDestination)this.track?.gain.connect(this.sounds.recordingDestination);
   }
   setLevel(){
    if(!this.track)return;
